@@ -1,0 +1,25 @@
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "com.audistickers.mobile"
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "com.audistickers.mobile"
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName "0.1.0"
+    }
+
+    androidResources {
+        noCompress += ["wasm"]
+    }
+}
+
+dependencies {
+    implementation "androidx.webkit:webkit:1.18.0"
+    implementation "androidx.core:core:1.17.0"
+}

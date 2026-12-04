@@ -1,0 +1,635 @@
+package com.audistickers.mobile;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Base64;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.core.content.FileProvider;
+import androidx.webkit.WebViewAssetLoader;
+import androidx.webkit.WebViewClientCompat;
+
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+
+public final class MainActivity extends Activity {
+    private static final int FILE_CHOOSER_REQUEST = 401;
+    private static final int SAVE_DOCUMENT_REQUEST = 402;
+    private static final String APP_HOST = "appassets.androidplatform.net";
+
+    private WebView webView;
+    private FrameLayout root;
+    private FrameLayout sendOverlay;
+    private TextView stagePrepare;
+    private TextView stageSend;
+    private TextView stageDone;
+    private TextView overlayMessage;
+    private Button overlayClose;
+    /** El overlay nunca puede quedarse pegado: vigilante duro de 45 s y cierre automático. */
+    private final Handler overlayHandler = new Handler(Looper.getMainLooper());
+    private Runnable overlayWatchdog;
+    private Runnable overlayAutoClose;
+    private static final long SEND_OVERLAY_TIMEOUT_MS = 45_000;
+    private static final long SEND_OVERLAY_AUTO_CLOSE_MS = 1_500;
+    private WhatsAppWebManager.StateListener stateListener;
+
+    private ValueCallback<Uri[]> fileChooserCallback;
+    private byte[] pendingSaveBytes;
+    private String pendingSaveMime;
+    private String pendingSaveName;
+
+    @Override
+    protected void onCreate(@Nullable Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().setStatusBarColor(android.graphics.Color.rgb(7, 16, 36));
+        getWindow().setNavigationBarColor(android.graphics.Color.rgb(7, 16, 36));
+
+        root = new FrameLayout(this);
+        webView = new WebView(this);
+        webView.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.addView(webView);
+        setContentView(root);
+
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setSupportMultipleWindows(false);
+
+        WebViewAssetLoader assetLoader = new WebViewAssetLoader.Builder()
+                .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                .build();
+        webView.setWebViewClient(new WebViewClientCompat() {
+            @Nullable
+            @Override
+            public android.webkit.WebResourceResponse shouldInterceptRequest(
+                    @NonNull WebView view, @NonNull WebResourceRequest request) {
+                return assetLoader.shouldInterceptRequest(request.getUrl());
+            }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(@NonNull WebView view,
+                                                     @NonNull WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                return !"https".equals(uri.getScheme()) || !APP_HOST.equals(uri.getHost());
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                syncWhatsAppStateToMobile();
+            }
+        });
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
+                                             FileChooserParams params) {
+                if (fileChooserCallback != null) fileChooserCallback.onReceiveValue(null);
+                fileChooserCallback = callback;
+                try {
+                    startActivityForResult(params.createIntent(), FILE_CHOOSER_REQUEST);
+                    return true;
+                } catch (Exception error) {
+                    fileChooserCallback = null;
+                    callback.onReceiveValue(null);
+                    toast("No se pudo abrir el selector de archivos.");
+                    return false;
+                }
+            }
+        });
+        webView.addJavascriptInterface(new AndroidBridge(), "AndroidBridge");
+
+        WhatsAppWebManager manager = WhatsAppWebManager.get();
+        manager.attachHidden(root);
+        stateListener = this::onWhatsAppStateChanged;
+        manager.addListener(stateListener);
+
+        sendOverlay = buildSendOverlay();
+        root.addView(sendOverlay, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        webView.loadUrl("https://" + APP_HOST + "/assets/mobile.html");
+    }
+
+    private final class AndroidBridge {
+        @JavascriptInterface
+        public void shareFiles(String webpBase64, String oggBase64) {
+            final byte[] webp = decode(webpBase64);
+            final byte[] ogg = decode(oggBase64);
+            if (webp == null || ogg == null) {
+                toast("No se pudieron preparar los archivos.");
+                return;
+            }
+            runOnUiThread(() -> shareFilesOnAndroid(webp, ogg));
+        }
+
+        @JavascriptInterface
+        public void saveBase64(String name, String mime, String encoded) {
+            final byte[] bytes = decode(encoded);
+            if (bytes == null) {
+                toast("No se pudo preparar el archivo.");
+                return;
+            }
+            runOnUiThread(() -> requestSave(name, mime, bytes));
+        }
+
+        @JavascriptInterface
+        public void openWhatsApp() {
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(MainActivity.this, WhatsAppActivity.class));
+                } catch (Exception error) {
+                    toast("No se pudo abrir la pantalla de vinculación.");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void diagnoseWhatsApp() {
+            runOnUiThread(MainActivity.this::startDiagnosis);
+        }
+
+        @JavascriptInterface
+        public void sendStickerToWhatsApp(String webpBase64, String oggBase64,
+                                          int seconds, boolean unlockFlags) {
+            if (webpBase64 == null || oggBase64 == null
+                    || webpBase64.isEmpty() || oggBase64.isEmpty()
+                    || webpBase64.length() > 8_000_000 || oggBase64.length() > 8_000_000) {
+                toast("No se pudieron preparar los archivos para WhatsApp.");
+                return;
+            }
+            final int safeSeconds = Math.max(1, seconds);
+            runOnUiThread(() -> startSend(webpBase64, oggBase64, safeSeconds, unlockFlags));
+        }
+    }
+
+    private void startDiagnosis() {
+        WhatsAppWebManager.get().diagnose((ok, result) -> runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            String report = result.optString("text", "");
+            if (report.isEmpty()) report = result.optString("message", "Sin informe.");
+            showTextDialog(ok ? "Diagnóstico de WhatsApp Web" : "Diagnóstico fallido",
+                    report, true);
+        }));
+    }
+
+    private void startSend(String webpBase64, String oggBase64, int seconds,
+                           boolean unlockFlags) {
+        if (sendOverlay != null && sendOverlay.getVisibility() == View.VISIBLE) {
+            toast("Ya hay un envío en curso.");
+            return;
+        }
+        WhatsAppWebManager manager = WhatsAppWebManager.get();
+        if (WhatsAppWebManager.STATE_DISCONNECTED.equals(manager.getState())) {
+            showNotLinkedDialog();
+            return;
+        }
+        showSendOverlay(WhatsAppWebManager.STATE_LOADING.equals(manager.getState())
+                ? "Esperando la conexión con WhatsApp Web…"
+                : "Preparando los archivos…");
+        manager.send(new WhatsAppWebManager.SendPayload(
+                webpBase64, oggBase64, seconds, unlockFlags),
+                new WhatsAppWebManager.SendCallback() {
+                    @Override
+                    public void onStage(String stage) {
+                        runOnUiThread(() -> updateSendOverlay(stage, null));
+                    }
+
+                    @Override
+                    public void onResult(boolean ok, JSONObject result) {
+                        runOnUiThread(() -> finishSendOverlay(ok, result));
+                    }
+                });
+    }
+
+    private void onWhatsAppStateChanged(String state) {
+        if (webView == null || isFinishing()) return;
+        webView.evaluateJavascript(
+                "window.AudistickersWhatsAppState&&window.AudistickersWhatsAppState('"
+                        + state + "');", null);
+    }
+
+    private void syncWhatsAppStateToMobile() {
+        onWhatsAppStateChanged(WhatsAppWebManager.get().getState());
+    }
+
+    private FrameLayout buildSendOverlay() {
+        FrameLayout overlay = new FrameLayout(this);
+        overlay.setBackgroundColor(android.graphics.Color.argb(210, 7, 16, 36));
+        overlay.setVisibility(View.GONE);
+        // Tocar fuera del panel cierra el overlay (el panel consume los toques).
+        overlay.setOnClickListener((view) -> closeSendOverlay());
+
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(20), dp(18), dp(20), dp(16));
+        GradientDrawable background = new GradientDrawable();
+        background.setColor(android.graphics.Color.rgb(16, 27, 50));
+        background.setCornerRadius(dp(18));
+        background.setStroke(dp(1), android.graphics.Color.rgb(36, 61, 96));
+        panel.setBackground(background);
+
+        TextView title = new TextView(this);
+        title.setText("Envío a WhatsApp");
+        title.setTextColor(android.graphics.Color.WHITE);
+        title.setTextSize(16);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        panel.addView(title);
+
+        stagePrepare = new TextView(this);
+        stageSend = new TextView(this);
+        stageDone = new TextView(this);
+        panel.addView(stagePrepare);
+        panel.addView(stageSend);
+        panel.addView(stageDone);
+
+        overlayMessage = new TextView(this);
+        overlayMessage.setTextColor(android.graphics.Color.rgb(163, 187, 214));
+        overlayMessage.setTextSize(12);
+        overlayMessage.setPadding(0, dp(10), 0, dp(4));
+        panel.addView(overlayMessage);
+
+        overlayClose = new Button(this);
+        overlayClose.setText("Cerrar");
+        overlayClose.setBackgroundColor(android.graphics.Color.rgb(17, 33, 58));
+        overlayClose.setTextColor(android.graphics.Color.rgb(212, 231, 250));
+        overlayClose.setPadding(dp(14), dp(10), dp(14), dp(10));
+        overlayClose.setOnClickListener((view) -> closeSendOverlay());
+        panel.addView(overlayClose, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // El panel absorbe los toques para que no cierren el overlay al pulsar dentro.
+        panel.setOnClickListener((view) -> { });
+
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        params.leftMargin = dp(24);
+        params.rightMargin = dp(24);
+        params.gravity = Gravity.CENTER;
+        overlay.addView(panel, params);
+        return overlay;
+    }
+
+    private void showSendOverlay(String message) {
+        if (sendOverlay == null) return;
+        cancelOverlayTimers();
+        setStage(stagePrepare, "Preparando", 1);
+        setStage(stageSend, "Enviando", 0);
+        setStage(stageDone, "Listo", 0);
+        overlayMessage.setText(message);
+        overlayClose.setVisibility(View.VISIBLE);
+        sendOverlay.setVisibility(View.VISIBLE);
+        // Red de seguridad: pase lo que pase, a los 45 s se cierra con error.
+        overlayWatchdog = () -> {
+            overlayWatchdog = null;
+            if (sendOverlay == null
+                    || sendOverlay.getVisibility() != View.VISIBLE) return;
+            setStage(stagePrepare, "Preparando", 3);
+            setStage(stageSend, "Enviando", 3);
+            setStage(stageDone, "Error", 3);
+            overlayMessage.setText("Tiempo agotado (45 s) sin respuesta de WhatsApp Web.\n"
+                    + "El envío puede haberse completado: revisa tu chat «Tú» en WhatsApp. "
+                    + "Puedes cerrar y volver a intentarlo.");
+            overlayClose.setVisibility(View.VISIBLE);
+            notifyWebSendFinished(false, "Tiempo de espera agotado (45 s). Revisa tu chat «Tú».");
+        };
+        overlayHandler.postDelayed(overlayWatchdog, SEND_OVERLAY_TIMEOUT_MS);
+    }
+
+    private void updateSendOverlay(String stage, @Nullable String message) {
+        if (sendOverlay == null) return;
+        if ("conectando".equals(stage) || "preparando".equals(stage)) {
+            setStage(stagePrepare, "Preparando", 1);
+            setStage(stageSend, "Enviando", 0);
+            setStage(stageDone, "Listo", 0);
+            overlayMessage.setText(message == null
+                    ? ("conectando".equals(stage)
+                    ? "Conectando a WhatsApp Web…"
+                    : "Preparando los archivos y el audio…")
+                    : message);
+            return;
+        }
+        if ("enviando".equals(stage)) {
+            setStage(stagePrepare, "Preparando", 2);
+            setStage(stageSend, "Enviando", 1);
+            setStage(stageDone, "Listo", 0);
+            overlayMessage.setText(message == null
+                    ? "Enviando a tu chat «Tú»…" : message);
+        }
+    }
+
+    private void finishSendOverlay(boolean ok, JSONObject result) {
+        cancelOverlayTimers();
+        String message = result.optString("message",
+                ok ? "Envío completado." : "Error desconocido.");
+        notifyWebSendFinished(ok, message);
+        if (sendOverlay == null) return;
+        if (sendOverlay.getVisibility() != View.VISIBLE) {
+            // El usuario cerró el overlay a mano: no lo reabrimos, solo informamos.
+            Toast.makeText(this, ok ? "Sticker guardado en tu chat «Tú»."
+                    : "Envío fallido: " + message, Toast.LENGTH_LONG).show();
+            return;
+        }
+        String body;
+        if (ok) {
+            body = message + "\n\n" + formatAudioVerification(result);
+        } else {
+            String stage = extractStage(message);
+            body = stage.isEmpty() ? message : "Etapa: " + stage + "\n\n" + message;
+        }
+        setStage(stagePrepare, "Preparando", 2);
+        setStage(stageSend, "Enviando", ok ? 2 : 3);
+        setStage(stageDone, ok ? "Listo" : "Error", ok ? 2 : 3);
+        overlayMessage.setText(body);
+        overlayClose.setVisibility(View.VISIBLE);
+        if (ok) {
+            // Éxito: se cierra solo a los ~1.5 s con «Listo» visible.
+            overlayAutoClose = () -> {
+                overlayAutoClose = null;
+                closeSendOverlay();
+            };
+            overlayHandler.postDelayed(overlayAutoClose, SEND_OVERLAY_AUTO_CLOSE_MS);
+        }
+        if (!isFinishing()) {
+            Toast.makeText(this, ok ? "Sticker guardado en tu chat «Tú»."
+                    : "Envío fallido.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void closeSendOverlay() {
+        cancelOverlayTimers();
+        if (sendOverlay != null) sendOverlay.setVisibility(View.GONE);
+    }
+
+    private void cancelOverlayTimers() {
+        if (overlayWatchdog != null) {
+            overlayHandler.removeCallbacks(overlayWatchdog);
+            overlayWatchdog = null;
+        }
+        if (overlayAutoClose != null) {
+            overlayHandler.removeCallbacks(overlayAutoClose);
+            overlayAutoClose = null;
+        }
+    }
+
+    /** Devuelve el resultado a la página para que actualice el estado y reactive el botón. */
+    private void notifyWebSendFinished(boolean ok, String message) {
+        if (webView == null) return;
+        String script = "window.AudistickersSendFinished&&window.AudistickersSendFinished("
+                + ok + "," + JSONObject.quote(message == null ? "" : message) + ");";
+        webView.evaluateJavascript(script, null);
+    }
+
+    private void setStage(TextView view, String label, int state) {
+        if (view == null) return;
+        String prefix;
+        int color;
+        switch (state) {
+            case 1:
+                prefix = "● ";
+                color = android.graphics.Color.rgb(18, 216, 255);
+                break;
+            case 2:
+                prefix = "✓ ";
+                color = android.graphics.Color.rgb(188, 250, 50);
+                break;
+            case 3:
+                prefix = "✕ ";
+                color = android.graphics.Color.rgb(255, 178, 203);
+                break;
+            default:
+                prefix = "○ ";
+                color = android.graphics.Color.rgb(95, 117, 145);
+                break;
+        }
+        view.setText(prefix + label);
+        view.setTextColor(color);
+        view.setTextSize(13);
+        view.setPadding(0, dp(3), 0, dp(3));
+    }
+
+    private static String formatAudioVerification(JSONObject result) {
+        boolean metadataAccepted = result.optBoolean("audioMetadataAccepted", false);
+        boolean registered = result.optBoolean("audioRegistered", false);
+        String detail = result.optString("audioDetail", "");
+        if (registered) {
+            return "Audio verificado: el mensaje devuelto contiene datos de sticker con audio. "
+                    + detail;
+        }
+        if (metadataAccepted) {
+            return "Audio: los metadatos fueron aceptados antes de enviar; WhatsApp no expuso "
+                    + "la propiedad en el mensaje devuelto. " + detail;
+        }
+        if (result.has("audioMetadataAccepted") && !result.isNull("audioMetadataAccepted")) {
+            return "Audio: WhatsApp rechazó los metadatos del audio.";
+        }
+        return "Audio: no determinado. " + detail;
+    }
+
+    private static String extractStage(String message) {
+        if (message == null || !message.startsWith("[")) return "";
+        int end = message.indexOf(']');
+        return end > 1 ? message.substring(1, end) : "";
+    }
+
+    private void showNotLinkedDialog() {
+        if (isFinishing() || isDestroyed()) return;
+        new AlertDialog.Builder(this)
+                .setTitle("WhatsApp Web no está vinculado")
+                .setMessage("Vincula este dispositivo desde WhatsApp en tu teléfono: "
+                        + "«Dispositivos vinculados» → «Vincular un dispositivo».\n\n"
+                        + "Usa el botón «Vincular WhatsApp» de la tarjeta cuando quieras "
+                        + "abrir el código. El envío no navega a esa pantalla.")
+                .setPositiveButton("Entendido", null)
+                .show();
+    }
+
+    private void showTextDialog(String title, String text, boolean allowCopy) {
+        if (isFinishing() || isDestroyed()) return;
+        TextView body = new TextView(this);
+        body.setText(text);
+        body.setTextSize(12);
+        body.setTypeface(Typeface.MONOSPACE);
+        body.setTextIsSelectable(true);
+        body.setPadding(dp(16), dp(8), dp(16), dp(8));
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(body);
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(scroll)
+                .setNegativeButton("Cerrar", null);
+        if (allowCopy) {
+            builder.setPositiveButton("Copiar", (dialog, which) -> {
+                ClipboardManager clipboard =
+                        (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (clipboard == null) return;
+                clipboard.setPrimaryClip(ClipData.newPlainText("Audistickers", text));
+                Toast.makeText(MainActivity.this, "Informe copiado.",
+                        Toast.LENGTH_SHORT).show();
+            });
+        }
+        builder.show();
+    }
+
+    @Nullable
+    private byte[] decode(@Nullable String encoded) {
+        if (encoded == null || encoded.length() > 8_000_000) return null;
+        try {
+            return Base64.decode(encoded, Base64.DEFAULT);
+        } catch (IllegalArgumentException error) {
+            return null;
+        }
+    }
+
+    private void shareFilesOnAndroid(byte[] webp, byte[] ogg) {
+        try {
+            File directory = new File(getCacheDir(), "shared");
+            if (!directory.exists() && !directory.mkdirs()) throw new IllegalStateException("cache");
+            File webpFile = new File(directory, "audistickers.webp");
+            File oggFile = new File(directory, "audistickers.ogg");
+            write(webpFile, webp);
+            write(oggFile, ogg);
+            Uri webpUri = FileProvider.getUriForFile(this, getPackageName() + ".files", webpFile);
+            Uri oggUri = FileProvider.getUriForFile(this, getPackageName() + ".files", oggFile);
+
+            ArrayList<Uri> files = new ArrayList<>();
+            files.add(webpUri);
+            files.add(oggUri);
+            Intent send = new Intent(Intent.ACTION_SEND_MULTIPLE);
+            send.setType("*/*");
+            send.putParcelableArrayListExtra(Intent.EXTRA_STREAM, files);
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            ClipData clip = ClipData.newUri(getContentResolver(), "Audistickers", webpUri);
+            clip.addItem(new ClipData.Item(oggUri));
+            send.setClipData(clip);
+            startActivity(Intent.createChooser(send, "Compartir archivos de Audistickers"));
+        } catch (Exception error) {
+            toast("No se pudo abrir el menú Compartir.");
+        }
+    }
+
+    private void requestSave(String name, String mime, byte[] bytes) {
+        pendingSaveName = safeName(name);
+        pendingSaveMime = mime == null ? "application/octet-stream" : mime;
+        pendingSaveBytes = bytes;
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(pendingSaveMime);
+        intent.putExtra(Intent.EXTRA_TITLE, pendingSaveName);
+        try {
+            startActivityForResult(intent, SAVE_DOCUMENT_REQUEST);
+        } catch (Exception error) {
+            pendingSaveBytes = null;
+            toast("No se pudo abrir la carpeta para guardar.");
+        }
+    }
+
+    private String safeName(@Nullable String name) {
+        if (name == null) return "audistickers.bin";
+        return name.replaceAll("[^A-Za-z0-9._-]", "_");
+    }
+
+    private void write(File file, byte[] bytes) throws Exception {
+        try (FileOutputStream output = new FileOutputStream(file)) {
+            output.write(bytes);
+            output.flush();
+        }
+    }
+
+    private void toast(String message) {
+        runOnUiThread(() -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (root != null) WhatsAppWebManager.get().attachHidden(root);
+        syncWhatsAppStateToMobile();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == FILE_CHOOSER_REQUEST) {
+            if (fileChooserCallback != null) {
+                Uri[] results = resultCode == Activity.RESULT_OK && data != null
+                        ? WebChromeClient.FileChooserParams.parseResult(resultCode, data) : null;
+                fileChooserCallback.onReceiveValue(results);
+                fileChooserCallback = null;
+            }
+            return;
+        }
+        if (requestCode == SAVE_DOCUMENT_REQUEST) {
+            Uri destination = resultCode == Activity.RESULT_OK && data != null ? data.getData() : null;
+            if (destination != null && pendingSaveBytes != null) {
+                try (OutputStream output = getContentResolver().openOutputStream(destination)) {
+                    if (output == null) throw new IllegalStateException("No se pudo abrir el destino.");
+                    output.write(pendingSaveBytes);
+                    output.flush();
+                    toast("Archivo guardado.");
+                } catch (Exception error) {
+                    toast("No se pudo guardar el archivo.");
+                }
+            }
+            pendingSaveBytes = null;
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (webView != null && webView.canGoBack()) webView.goBack();
+        else super.onBackPressed();
+    }
+
+    @Override
+    protected void onDestroy() {
+        cancelOverlayTimers();
+        if (stateListener != null) WhatsAppWebManager.get().removeListener(stateListener);
+        if (root != null) WhatsAppWebManager.get().clearHiddenParent(root);
+        if (fileChooserCallback != null) fileChooserCallback.onReceiveValue(null);
+        if (webView != null) {
+            webView.removeJavascriptInterface("AndroidBridge");
+            webView.destroy();
+            webView = null;
+        }
+        super.onDestroy();
+    }
+}

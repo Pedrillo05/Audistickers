@@ -1,0 +1,26 @@
+# Gradle / Android build outputs
+.gradle/
+build/
+app/build/
+bin/
+out/
+
+# Local SDK path (machine-specific, regenerate with Android Studio)
+local.properties
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Signing material — never commit
+*.jks
+*.keystore
+*.pepk
+*.p12
+*.pem
+
+# Captures / profiling
+captures/
+*.hprof

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#071024">
+  <meta name="description" content="Creador móvil Audistickers: crea localmente stickers animados con audio.">
+  <link rel="manifest" href="mobile.webmanifest">
+  <link rel="icon" href="mobile-icon.png" type="image/png">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data:; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob:;">
+  <title>Audistickers · Creador móvil</title>
+  <link rel="stylesheet" href="mobile.css">
+  <script type="module" src="mobile.js"></script>
+</head>
+<body>
+  <main class="mobile-shell">
+    <header class="mobile-header"><img src="audistickers-logo.jpg" alt="Audistickers"><div><span>CREADOR MÓVIL</span><h1>Tu momento.<br><em>Tu sonido.</em></h1></div></header>
+    <p class="intro">Prepara en el teléfono el mismo paquete de Audistickers: animación WebP + audio Ogg/Opus. El proceso se realiza en este dispositivo.</p>
+
+    <section class="whatsapp-entry">
+      <div><small>ENVÍO EXPERIMENTAL</small><b>WhatsApp Web</b><span id="whatsappEntryNote">Se conecta en segundo plano al abrir la app.</span></div>
+      <div class="whatsapp-actions">
+        <span id="whatsappStateChip" class="wa-chip wa-loading" role="status" aria-live="polite">Cargando</span>
+        <button id="whatsappBtn" type="button">Vincular WhatsApp</button>
+        <button id="diagnoseBtn" class="ghost" type="button">Diagnosticar WhatsApp Web</button>
+      </div>
+    </section>
+
+    <section class="mobile-card">
+      <div class="step"><b>01</b><div><small>ELIGE TU CLIP</small><h2>Video y audio</h2></div></div>
+      <label class="upload" for="visualFile"><span>＋</span><b id="visualName">Elegir video</b><small>MP4, WebM o MOV · hasta 80 MB</small></label>
+      <input id="visualFile" type="file" accept="video/*">
+      <div class="frame-stage" id="frameStage" hidden>
+        <video id="sourceVideo" playsinline preload="metadata"></video>
+        <div class="frame-box" id="frameBox"></div>
+      </div>
+      <div class="frame-actions" id="frameActions" hidden>
+        <button type="button" data-frame-mode="cover" class="active">Rellenar</button>
+        <button type="button" data-frame-mode="contain">Ajustar</button>
+        <button type="button" id="frameReset">Restablecer</button>
+      </div>
+      <p class="frame-hint" id="frameHint" hidden>Pellizca para acercar y arrastra para mover el video dentro del marco 1:1. Lo que queda dentro del marco es lo que saldrá en el sticker.</p>
+      <div id="editor" hidden>
+        <div class="timeline-head"><span>BUSCA EL MOMENTO</span><b id="selectionLabel">00:00.0 — 00:05.0</b></div>
+        <div class="timeline-track" id="timelineTrack"><canvas id="filmstrip" width="960" height="96"></canvas><div id="selection" class="selection"></div><div id="playhead" class="playhead"></div></div>
+        <input id="startRange" class="seek-range" type="range" min="0" max="0" step="0.1" value="0" aria-label="Inicio del fragmento">
+        <div class="ends"><span>00:00</span><b>ARRASTRA PARA BUSCAR</b><span id="clipEnd">00:00</span></div>
+        <label class="slider-label">Duración del sticker <b><span id="durationLabel">5.0</span> s</b></label>
+        <input id="durationRange" type="range" min="1" max="10" step="0.1" value="5" aria-label="Duración del sticker">
+        <div class="duration-chips"><button data-duration="5" type="button" class="active">5 s</button><button data-duration="10" type="button">10 s</button></div>
+        <label class="mode-label" for="audioMode">SONIDO DEL STICKER</label>
+        <select id="audioMode"><option value="video">Usar audio original del video</option><option value="file">Elegir una pista de audio</option></select>
+        <div id="audioUpload" hidden><label class="upload secondary" for="audioFile"><span>♫</span><b id="audioName">Elegir audio</b><small>MP3, M4A, WAV u OGG · hasta 50 MB</small></label><input id="audioFile" type="file" accept="audio/*"><label class="slider-label">Inicio de la pista <b><span id="audioStartLabel">0.0</span> s</b></label><input id="audioStart" type="range" min="0" max="0" step="0.1" value="0" aria-label="Inicio del audio"></div>
+        <label class="mode-label caption-label" for="caption">TEXTO SOBRE EL STICKER · OPCIONAL</label><input id="caption" class="caption-input" type="text" maxlength="48" placeholder="Escribe una frase corta">
+        <div class="actions"><button id="previewBtn" class="secondary" type="button">▶ Probar fragmento</button><button id="createBtn" class="primary" type="button">Crear sticker sonoro <span>↗</span></button></div>
+      </div>
+      <p id="status" class="status" role="status" aria-live="polite">Selecciona un video para empezar.</p>
+      <progress id="progress" max="1" value="0" hidden></progress>
+    </section>
+
+    <section id="result" class="mobile-card result" hidden>
+      <div class="step"><b>02</b><div><small>LISTO PARA REVISAR</small><h2>Tu sticker sonoro</h2></div></div>
+      <div class="outputs"><img id="webpPreview" alt="Vista previa animada"><div><small>PISTA DE AUDIO</small><audio id="audioPreview" controls></audio></div></div>
+      <div class="downloads"><a id="webpDownload" download="audistickers.webp">↓ WebP animado</a><a id="oggDownload" download="audistickers.ogg">↓ Audio Ogg</a></div>
+      <button id="sendWhatsAppBtn" class="primary send-whatsapp" type="button">Enviar sticker sonoro (experimental)</button>
+      <label class="unlock-option"><input id="unlockFlags" type="checkbox" checked> Forzar función de stickers sonoros</label>
+      <p id="whatsappSendStatus" class="status" role="status" aria-live="polite"></p>
+      <button id="shareBtn" class="primary share" type="button">Compartir los dos archivos</button>
+      <p class="share-note">Envío experimental en segundo plano mediante WhatsApp Web: el sticker se guarda en tu chat «Tú» y desde ahí lo reenvías a quien quieras. No se abre WhatsApp Web ni el teclado durante el envío. La vinculación se hace con la app de WhatsApp del teléfono. Compartir sigue disponible como opción secundaria para enviar el WebP y el Ogg por separado.</p>
+    </section>
+
+    <aside class="privacy"><span>●</span> El video y el audio se procesan localmente. Los archivos no se suben a un servidor.</aside>
+    <footer>Audistickers Studio · modo móvil experimental</footer>
+  </main>
+</body>
+</html>

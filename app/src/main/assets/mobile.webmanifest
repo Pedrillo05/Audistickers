@@ -1,0 +1,12 @@
+{
+  "name": "Audistickers · Creador móvil",
+  "short_name": "Audistickers",
+  "description": "Crea localmente stickers animados con audio.",
+  "start_url": "./mobile.html",
+  "display": "standalone",
+  "background_color": "#071024",
+  "theme_color": "#071024",
+  "icons": [
+    { "src": "mobile-icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
