@@ -1,0 +1,127 @@
+NOTICE — Audistickers
+=====================
+
+Este proyecto (aplicación Android + creador web incluido) se distribuye bajo la
+licencia GNU GPL v3 (ver el archivo LICENSE). Contiene o distribuye software de
+terceros cuyas licencias se detallan a continuación. Estos términos son
+adicionales —no sustituyen— a la licencia del proyecto.
+
+
+1. FFmpeg compilado a WebAssembly (@ffmpeg/core)
+-------------------------------------------------
+
+Archivos: app/src/main/assets/vendor/ffmpeg/ffmpeg-core.wasm
+          app/src/main/assets/vendor/ffmpeg/ffmpeg-core.js
+
+Versión empaquetada: @ffmpeg/core 0.12.x (constante CORE_VERSION = "0.12.9"
+dentro de vendor/ffmpeg/const.js).
+
+Licencia declarada por el paquete npm: GPL-2.0-or-later.
+
+Configuración de compilación real, extraída del binario wasm
+(`strings ffmpeg-core.wasm | grep "configuration:"`):
+
+  --target-os=none --arch=x86_32 --enable-cross-compile --disable-asm
+  --disable-stripping --disable-programs --disable-doc --disable-debug
+  --disable-runtime-cpudetect --disable-autodetect --nm=emnm --ar=emar
+  --ranlib=emranlib --cc=emcc --cxx=em++ --objcc=emcc --dep-cc=emcc
+  --extra-cflags='-I/opt/include -O3 -msimd128'
+  --extra-cxxflags='-I/opt/include -O3 -msimd128'
+  --disable-pthreads --disable-w32threads --disable-os2threads
+  --enable-gpl --enable-libx264 --enable-libx265 --enable-libvpx
+  --enable-libmp3lame --enable-libtheora --enable-libvorbis
+  --enable-libopus --enable-zlib --enable-libwebp --enable-libfreetype
+  --enable-libfribidi --enable-libass --enable-libzimg
+
+Por llevar --enable-gpl, el binario se distribuye bajo GPL v2 o posterior.
+
+Código fuente:
+  FFmpeg:            https://ffmpeg.org/ (https://git.ffmpeg.org/ffmpeg.git)
+  ffmpeg.wasm:       https://github.com/ffmpegwasm/ffmpeg.wasm
+  Paquete npm core:  https://www.npmjs.com/package/@ffmpeg/core
+
+Obligación de oferta de código fuente: el wasm es un binario compilado; el
+código fuente correspondiente (FFmpeg con la configuración anterior más las
+bibliotecas enlazadas) está disponible en los enlaces de arriba. Para
+regenerar el mismo binario se usa el proceso de compilación documentado en el
+repositorio de ffmpeg.wasm.
+
+Bibliotecas enlazadas dentro de FFmpeg y sus licencias originales:
+
+  libx264      GPL-2.0            https://www.videolan.org/developers/x264.html
+  libx265      GPL-2.0            https://bitbucket.org/multicoreware/x265
+  libvpx       BSD-3-Clause       https://chromium.googlesource.com/webm/libvpx
+  libmp3lame   LGPL-2.1           http://lame.sourceforge.net/
+  libtheora    BSD                https://www.theora.org/
+  libvorbis    BSD                https://xiph.org/vorbis/
+  libopus      BSD-3-Clause       https://opus-codec.org/
+  zlib         zlib/libpng        https://zlib.net/
+  libwebp      BSD-3-Clause       https://developers.google.com/speed/webp
+  libfreetype  FTL / GPL-2.0      https://freetype.org/
+  libfribidi   LGPL-2.1           https://github.com/fribidi/fribidi
+  libass       ISC                https://github.com/libass/libass
+  libzimg      WTFPL / Zlib       https://github.com/sekrit-twc/zimg
+
+La app solo invoca los codificadores libwebp_anim (WebP) y libopus (Ogg);
+el resto de bibliotecas viajan dentro del binario por la configuración
+de compilación.
+
+
+2. Envoltorio JavaScript de ffmpeg.wasm (@ffmpeg/ffmpeg)
+---------------------------------------------------------
+
+Archivos: app/src/main/assets/vendor/ffmpeg/classes.js
+          app/src/main/assets/vendor/ffmpeg/const.js
+          app/src/main/assets/vendor/ffmpeg/errors.js
+          app/src/main/assets/vendor/ffmpeg/index.js
+          app/src/main/assets/vendor/ffmpeg/types.js
+          app/src/main/assets/vendor/ffmpeg/utils.js
+          app/src/main/assets/vendor/ffmpeg/worker.js
+
+Paquete: @ffmpeg/ffmpeg 0.12.x
+Licencia: MIT
+Copyright (c) Jerome Wu y colaboradores de ffmpeg.wasm
+Repositorio: https://github.com/ffmpegwasm/ffmpeg.wasm
+Texto de la licencia MIT: https://opensource.org/licenses/MIT
+
+
+3. Bibliotecas AndroidX
+-----------------------
+
+  androidx.webkit:webkit:1.18.0     Apache License 2.0
+  androidx.core:core:1.17.0         Apache License 2.0
+
+  (con sus dependencias transitivas: androidx.annotation, androidx.arch.core,
+   androidx.collection, androidx.concurrent, androidx.lifecycle,
+   androidx.profileinstaller, androidx.startup, androidx.tracing,
+   androidx.versionedparcelable, com.google.guava:listenablefuture,
+   org.jetbrains.kotlin:kotlin-stdlib, org.jetbrains.kotlinx:kotlinx-coroutines)
+
+Copyright (c) Google LLC. Licencia completa: Apache License, Version 2.0
+https://www.apache.org/licenses/LICENSE-2.0
+
+
+4. Código original del proyecto
+-------------------------------
+
+  app/src/main/assets/mobile.html
+  app/src/main/assets/mobile.css
+  app/src/main/assets/mobile.js
+  app/src/main/assets/webp-exif.js
+  app/src/main/assets/wa-bridge.js
+  app/src/main/assets/mobile.webmanifest
+  app/src/main/java/com/audistickers/mobile/*.java
+  app/src/main/res/**
+
+Licencia: GNU General Public License, version 3 (archivo LICENSE).
+Copyright (C) 2026 Who'sPedro (Pedrillo05).
+
+El icono de la aplicación (audistickers-logo.jpg, favicon.png y los recursos
+mipmap) es obra original del proyecto.
+
+
+5. Aviso de marca
+-----------------
+
+«WhatsApp» es una marca registrada de WhatsApp LLC / Meta Platforms, Inc.
+Audistickers no está afiliada, asociada ni respaldada por WhatsApp ni por Meta.

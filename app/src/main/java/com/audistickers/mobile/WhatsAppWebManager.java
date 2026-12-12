@@ -114,6 +114,7 @@ public final class WhatsAppWebManager {
     private CommandCallback activeDiagnose;
     private SendCallback activeSend;
     private int commandGeneration;
+    private int probeGeneration;
 
     private WhatsAppWebManager() {
     }
@@ -153,10 +154,14 @@ public final class WhatsAppWebManager {
         detachFromCurrentParent();
         if (webView == null) return;
         webView.setVisibility(View.VISIBLE);
+        webView.setFocusable(true);
+        webView.setFocusableInTouchMode(true);
         webView.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         parent.addView(webView);
-        hideKeyboard();
+        if (!pageLinked && bridgeInjected) {
+            scheduleProbe(0);
+        }
     }
 
     public void detachLinking(LinearLayout parent) {
@@ -164,9 +169,14 @@ public final class WhatsAppWebManager {
         linkingParent.clear();
         if (webView != null) {
             webView.setVisibility(View.INVISIBLE);
+            webView.setFocusable(false);
+            webView.setFocusableInTouchMode(false);
             attachHiddenNow();
         }
         hideKeyboard();
+        if (!pageLinked && bridgeInjected) {
+            scheduleProbe(0);
+        }
     }
 
     public void diagnose(CommandCallback callback) {
@@ -201,6 +211,42 @@ public final class WhatsAppWebManager {
                 if (done != null) done.onResult(ok, result);
                 maybeRunPendingActions();
             });
+        });
+    }
+
+    /** Recarga WhatsApp Web en el mismo WebView, sin borrar la sesión. */
+    public void reload() {
+        runOnMain(() -> {
+            if (webView == null) return;
+            webView.reload();
+        });
+    }
+
+    /**
+     * Cierra la sesión: borra cookies y almacenamiento del sitio y vuelve a la
+     * pantalla de vinculación. No toca wa-bridge.js ni destruye el WebView.
+     */
+    public void logout() {
+        runOnMain(() -> {
+            if (webView == null) return;
+            try {
+                CookieManager cookies = CookieManager.getInstance();
+                cookies.removeAllCookies(null);
+                cookies.flush();
+            } catch (Exception ignored) {
+                // Sin cookies que borrar: seguimos limpiando el almacenamiento.
+            }
+            webView.evaluateJavascript(
+                    "(function(){try{localStorage.clear()}catch(e){}"
+                            + "try{sessionStorage.clear()}catch(e){}"
+                            + "try{if(window.indexedDB&&indexedDB.databases){"
+                            + "indexedDB.databases().then(function(dbs){(dbs||[]).forEach(function(d){"
+                            + "try{indexedDB.deleteDatabase(d.name)}catch(e){}})}).catch(function(){});"
+                            + "}}catch(e){}return '1'})()", null);
+            // Un instante para que se borre el almacenamiento antes de recargar.
+            handler.postDelayed(() -> {
+                if (webView != null) webView.loadUrl(START_URL);
+            }, 400);
         });
     }
 
@@ -285,6 +331,8 @@ public final class WhatsAppWebManager {
     private void applyHiddenParams(ViewGroup parent) {
         if (webView == null) return;
         webView.setVisibility(View.INVISIBLE);
+        webView.setFocusable(false);
+        webView.setFocusableInTouchMode(false);
         ViewGroup.LayoutParams params = hiddenLayoutParams(parent);
         if (params != null) webView.setLayoutParams(params);
         webView.clearFocus();
@@ -344,6 +392,7 @@ public final class WhatsAppWebManager {
                                       @Nullable android.graphics.Bitmap favicon) {
                 handler.removeCallbacksAndMessages(null);
                 commandGeneration++;
+                probeGeneration++;
                 if (busy) {
                     busy = false;
                     finishActiveWithError("La página de WhatsApp Web se recargó.");
@@ -398,10 +447,15 @@ public final class WhatsAppWebManager {
     }
 
     private void scheduleProbe(int attempt) {
+        final int gen = ++probeGeneration;
+        scheduleProbeInternal(attempt, gen, attempt == 0 ? 800 : 500);
+    }
+
+    private void scheduleProbeInternal(int attempt, int gen, long delayMs) {
         handler.postDelayed(() -> {
-            if (webView == null || !bridgeInjected) return;
+            if (gen != probeGeneration || webView == null || !bridgeInjected) return;
             webView.evaluateJavascript(PROBE_JS, value -> {
-                if (webView == null) return;
+                if (gen != probeGeneration || webView == null) return;
                 try {
                     JSONObject probe = value == null || "null".equals(value)
                             ? new JSONObject() : new JSONObject(value);
@@ -419,13 +473,16 @@ public final class WhatsAppWebManager {
                         setState(STATE_DISCONNECTED);
                         hideKeyboard();
                         maybeRunPendingActions();
+                        if (linkingParent.get() != null) {
+                            scheduleProbeInternal(attempt + 1, gen, 1200);
+                        }
                         return;
                     }
                 } catch (Exception ignored) {
                     // La pagina aun puede estar montando el DOM; se reintenta.
                 }
-                if (attempt < 60) {
-                    scheduleProbe(attempt + 1);
+                if (attempt < 60 || linkingParent.get() != null) {
+                    scheduleProbeInternal(attempt + 1, gen, linkingParent.get() != null ? 1200 : 500);
                 } else {
                     pageLinked = false;
                     pageReady = true;
@@ -434,7 +491,7 @@ public final class WhatsAppWebManager {
                     maybeRunPendingActions();
                 }
             });
-        }, attempt == 0 ? 800 : 500);
+        }, delayMs);
     }
 
     private void maybeRunPendingActions() {
@@ -627,7 +684,7 @@ public final class WhatsAppWebManager {
     }
 
     private void hideKeyboard() {
-        if (webView == null) return;
+        if (webView == null || linkingParent.get() != null) return;
         webView.clearFocus();
         InputMethodManager input =
                 (InputMethodManager) webView.getContext().getSystemService(Context.INPUT_METHOD_SERVICE);

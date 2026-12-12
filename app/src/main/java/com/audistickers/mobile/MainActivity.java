@@ -6,6 +6,8 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -17,6 +19,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -35,12 +38,18 @@ import androidx.core.content.FileProvider;
 import androidx.webkit.WebViewAssetLoader;
 import androidx.webkit.WebViewClientCompat;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
+import java.util.Locale;
 
 public final class MainActivity extends Activity {
     private static final int FILE_CHOOSER_REQUEST = 401;
@@ -64,6 +73,8 @@ public final class MainActivity extends Activity {
     private WhatsAppWebManager.StateListener stateListener;
 
     private ValueCallback<Uri[]> fileChooserCallback;
+    private PermissionRequest pendingMicRequest;
+    private static final int MIC_PERMISSION_REQUEST = 3001;
     private byte[] pendingSaveBytes;
     private String pendingSaveMime;
     private String pendingSaveName;
@@ -105,7 +116,19 @@ public final class MainActivity extends Activity {
             public boolean shouldOverrideUrlLoading(@NonNull WebView view,
                                                      @NonNull WebResourceRequest request) {
                 Uri uri = request.getUrl();
-                return !"https".equals(uri.getScheme()) || !APP_HOST.equals(uri.getHost());
+                if ("https".equals(uri.getScheme())) {
+                    if (APP_HOST.equals(uri.getHost())) return false;
+                    // Enlaces externos (GitHub, licencias): se abren en el navegador
+                    // del sistema; dentro del WebView solo vive la app.
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                    } catch (Exception error) {
+                        toast("No se pudo abrir el enlace.");
+                    }
+                    return true;
+                }
+                // Cualquier otro esquema (http, javascript, intent…) queda bloqueado.
+                return true;
             }
 
             @Override
@@ -128,6 +151,35 @@ public final class MainActivity extends Activity {
                     toast("No se pudo abrir el selector de archivos.");
                     return false;
                 }
+            }
+
+            /** Permite grabar audio desde la página (getUserMedia del creador móvil). */
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                runOnUiThread(() -> {
+                    String[] resources = request.getResources();
+                    boolean onlyMic = resources != null && resources.length == 1
+                            && PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resources[0]);
+                    if (!onlyMic) {
+                        request.deny();
+                        return;
+                    }
+                    if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                            == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                    } else {
+                        pendingMicRequest = request;
+                        requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},
+                                MIC_PERMISSION_REQUEST);
+                    }
+                });
+            }
+
+            @Override
+            public void onPermissionRequestCanceled(PermissionRequest request) {
+                runOnUiThread(() -> {
+                    if (pendingMicRequest == request) pendingMicRequest = null;
+                });
             }
         });
         webView.addJavascriptInterface(new AndroidBridge(), "AndroidBridge");
@@ -182,6 +234,156 @@ public final class MainActivity extends Activity {
             runOnUiThread(MainActivity.this::startDiagnosis);
         }
 
+        /**
+         * Borra la caché de la WebView y los archivos de caché temporal.
+         * No toca la sesión de WhatsApp (cookies y datos de la WebView) ni la
+         * biblioteca guardada: eso vive en data/, no en cache/.
+         */
+        @JavascriptInterface
+        public void clearCache() {
+            runOnUiThread(() -> {
+                try {
+                    webView.clearCache(true);
+                    File[] cached = getCacheDir() != null ? getCacheDir().listFiles() : null;
+                    int removed = 0;
+                    if (cached != null) {
+                        for (File file : cached) {
+                            try {
+                                if (deleteRecursively(file)) removed++;
+                            } catch (Exception ignored) {
+                                // Un archivo no borro no debe romper la operación.
+                            }
+                        }
+                    }
+                    toast(removed > 0 ? "Caché borrada." : "No había caché que borrar.");
+                } catch (Exception error) {
+                    toast("No se pudo borrar la caché.");
+                }
+            });
+        }
+
+        private boolean deleteRecursively(File file) {
+            if (file.isDirectory()) {
+                File[] children = file.listFiles();
+                if (children != null) {
+                    for (File child : children) deleteRecursively(child);
+                }
+            }
+            return file.delete();
+        }
+
+        /** Abre la app de WhatsApp instalada en el teléfono (com.whatsapp / w4b). */
+        @JavascriptInterface
+        public void openWhatsAppApp() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = getPackageManager().getLaunchIntentForPackage("com.whatsapp");
+                    if (intent == null) {
+                        intent = getPackageManager().getLaunchIntentForPackage("com.whatsapp.w4b");
+                    }
+                    if (intent == null) {
+                        toast("No tienes WhatsApp instalado en este teléfono.");
+                        return;
+                    }
+                    startActivity(intent);
+                } catch (Exception error) {
+                    toast("No se pudo abrir WhatsApp.");
+                }
+            });
+        }
+
+        // ---- Biblioteca local de stickers (almacenamiento interno de la app) ----
+
+        /** Guarda WebP + Ogg + duración y devuelve el ID (vacío si falla). */
+        @JavascriptInterface
+        public String saveStickerToLibrary(String webpBase64, String oggBase64,
+                                           int seconds, String name) {
+            byte[] webp = decode(webpBase64);
+            byte[] ogg = decode(oggBase64);
+            if (webp == null || ogg == null || webp.length == 0 || ogg.length == 0) return "";
+            try {
+                String id = "stk-" + System.currentTimeMillis() + "-"
+                        + Integer.toHexString((int) (Math.random() * 0xfffff));
+                File dir = libraryDir();
+                File webpFile = new File(dir, id + ".webp");
+                File oggFile = new File(dir, id + ".ogg");
+                File metaFile = new File(dir, id + ".json");
+                write(webpFile, webp);
+                write(oggFile, ogg);
+                JSONObject meta = new JSONObject()
+                        .put("id", id)
+                        .put("name", name == null || name.trim().isEmpty() ? "Audistickers" : name)
+                        .put("seconds", Math.max(1, seconds))
+                        .put("created", new SimpleDateFormat("dd/MM/yyyy HH:mm",
+                                Locale.getDefault()).format(new Date()))
+                        .put("thumb", libraryThumbnail(webp));
+                write(metaFile, meta.toString().getBytes(StandardCharsets.UTF_8));
+                return id;
+            } catch (Exception error) {
+                return "";
+            }
+        }
+
+        /** Lista JSON de los stickers guardados (más recientes primero). */
+        @JavascriptInterface
+        public String listStickersFromLibrary() {
+            try {
+                File[] files = libraryDir().listFiles((dir, n) -> n != null && n.endsWith(".json"));
+                if (files == null || files.length == 0) return "[]";
+                java.util.Arrays.sort(files,
+                        (a, b) -> Long.compare(b.lastModified(), a.lastModified()));
+                JSONArray array = new JSONArray();
+                for (File file : files) {
+                    try {
+                        array.put(new JSONObject(new String(readFile(file), StandardCharsets.UTF_8)));
+                    } catch (Exception ignored) {
+                        // Un metadato corrupto no debe romper toda la lista.
+                    }
+                }
+                return array.toString();
+            } catch (Exception error) {
+                return "[]";
+            }
+        }
+
+        /** Devuelve los bytes de un sticker guardado en JSON con base64. */
+        @JavascriptInterface
+        public String loadStickerFromLibrary(String id) {
+            String safe = safeLibraryId(id);
+            if (safe.isEmpty()) return "";
+            try {
+                File dir = libraryDir();
+                File webpFile = new File(dir, safe + ".webp");
+                File oggFile = new File(dir, safe + ".ogg");
+                if (!webpFile.exists() || !oggFile.exists()) return "";
+                File metaFile = new File(dir, safe + ".json");
+                JSONObject meta = metaFile.exists()
+                        ? new JSONObject(new String(readFile(metaFile), StandardCharsets.UTF_8))
+                        : new JSONObject();
+                JSONObject out = new JSONObject()
+                        .put("webp", Base64.encodeToString(readFile(webpFile), Base64.NO_WRAP))
+                        .put("ogg", Base64.encodeToString(readFile(oggFile), Base64.NO_WRAP))
+                        .put("seconds", meta.optInt("seconds", 5))
+                        .put("name", meta.optString("name", "Audistickers"));
+                return out.toString();
+            } catch (Exception error) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public boolean deleteStickerFromLibrary(String id) {
+            String safe = safeLibraryId(id);
+            if (safe.isEmpty()) return false;
+            File dir = libraryDir();
+            boolean ok = true;
+            for (String suffix : new String[]{".webp", ".ogg", ".json"}) {
+                File file = new File(dir, safe + suffix);
+                if (file.exists() && !file.delete()) ok = false;
+            }
+            return ok;
+        }
+
         @JavascriptInterface
         public void sendStickerToWhatsApp(String webpBase64, String oggBase64,
                                           int seconds, boolean unlockFlags) {
@@ -214,6 +416,7 @@ public final class MainActivity extends Activity {
         }
         WhatsAppWebManager manager = WhatsAppWebManager.get();
         if (WhatsAppWebManager.STATE_DISCONNECTED.equals(manager.getState())) {
+            notifyWebSendFinished(false, "WhatsApp Web no está vinculado.");
             showNotLinkedDialog();
             return;
         }
@@ -444,18 +647,20 @@ public final class MainActivity extends Activity {
         boolean metadataAccepted = result.optBoolean("audioMetadataAccepted", false);
         boolean registered = result.optBoolean("audioRegistered", false);
         String detail = result.optString("audioDetail", "");
+        String exifDetail = result.optString("exifDetail", "");
+        String audioText;
         if (registered) {
-            return "Audio verificado: el mensaje devuelto contiene datos de sticker con audio. "
+            audioText = "Audio verificado: el mensaje devuelto contiene datos de sticker con audio. "
                     + detail;
-        }
-        if (metadataAccepted) {
-            return "Audio: los metadatos fueron aceptados antes de enviar; WhatsApp no expuso "
+        } else if (metadataAccepted) {
+            audioText = "Audio: los metadatos fueron aceptados antes de enviar; WhatsApp no expuso "
                     + "la propiedad en el mensaje devuelto. " + detail;
+        } else if (result.has("audioMetadataAccepted") && !result.isNull("audioMetadataAccepted")) {
+            audioText = "Audio: WhatsApp rechazó los metadatos del audio.";
+        } else {
+            audioText = "Audio: no determinado. " + detail;
         }
-        if (result.has("audioMetadataAccepted") && !result.isNull("audioMetadataAccepted")) {
-            return "Audio: WhatsApp rechazó los metadatos del audio.";
-        }
-        return "Audio: no determinado. " + detail;
+        return exifDetail.isEmpty() ? audioText : audioText + "\n" + exifDetail;
     }
 
     private static String extractStage(String message) {
@@ -570,6 +775,68 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private byte[] readFile(File file) throws Exception {
+        try (java.io.FileInputStream input = new java.io.FileInputStream(file)) {
+            java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+            byte[] chunk = new byte[16384];
+            int read;
+            while ((read = input.read(chunk)) > 0) buffer.write(chunk, 0, read);
+            return buffer.toByteArray();
+        }
+    }
+
+    /** Carpeta interna donde viven los stickers guardados (.webp + .ogg + .json). */
+    private File libraryDir() {
+        File dir = new File(getFilesDir(), "stickers");
+        if (!dir.exists()) dir.mkdirs();
+        return dir;
+    }
+
+    private static String safeLibraryId(@Nullable String id) {
+        if (id == null) return "";
+        return id.replaceAll("[^A-Za-z0-9._-]", "");
+    }
+
+    /** Miniatura PNG pequeña (108 px) para la lista de la biblioteca. */
+    private String libraryThumbnail(byte[] webp) {
+        try {
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(webp, 0, webp.length, bounds);
+            int longest = Math.max(bounds.outWidth, bounds.outHeight);
+            int sample = 1;
+            while (longest / (sample * 2) >= 108) sample *= 2;
+            BitmapFactory.Options decode = new BitmapFactory.Options();
+            decode.inSampleSize = sample;
+            Bitmap bitmap = BitmapFactory.decodeByteArray(webp, 0, webp.length, decode);
+            if (bitmap == null) return "";
+            Bitmap small = Bitmap.createScaledBitmap(bitmap, 108, 108, true);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            small.compress(Bitmap.CompressFormat.PNG, 100, out);
+            if (small != bitmap) bitmap.recycle();
+            small.recycle();
+            return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+        } catch (Exception error) {
+            return "";
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions,
+                                           @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != MIC_PERMISSION_REQUEST) return;
+        boolean granted = grantResults.length > 0
+                && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        PermissionRequest request = pendingMicRequest;
+        pendingMicRequest = null;
+        if (request != null) {
+            if (granted) request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+            else request.deny();
+        }
+        if (!granted) toast("Permiso de micrófono denegado: la grabación no funcionará.");
+    }
+
     private void toast(String message) {
         runOnUiThread(() -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
     }
@@ -599,17 +866,20 @@ public final class MainActivity extends Activity {
         }
         if (requestCode == SAVE_DOCUMENT_REQUEST) {
             Uri destination = resultCode == Activity.RESULT_OK && data != null ? data.getData() : null;
-            if (destination != null && pendingSaveBytes != null) {
-                try (OutputStream output = getContentResolver().openOutputStream(destination)) {
-                    if (output == null) throw new IllegalStateException("No se pudo abrir el destino.");
-                    output.write(pendingSaveBytes);
-                    output.flush();
-                    toast("Archivo guardado.");
-                } catch (Exception error) {
-                    toast("No se pudo guardar el archivo.");
-                }
-            }
+            final byte[] bytesToSave = pendingSaveBytes;
             pendingSaveBytes = null;
+            if (destination != null && bytesToSave != null) {
+                new Thread(() -> {
+                    try (OutputStream output = getContentResolver().openOutputStream(destination)) {
+                        if (output == null) throw new IllegalStateException("No se pudo abrir el destino.");
+                        output.write(bytesToSave);
+                        output.flush();
+                        toast("Archivo guardado.");
+                    } catch (Exception error) {
+                        toast("No se pudo guardar el archivo.");
+                    }
+                }, "AudistickersSave").start();
+            }
         }
     }
 
@@ -625,6 +895,10 @@ public final class MainActivity extends Activity {
         if (stateListener != null) WhatsAppWebManager.get().removeListener(stateListener);
         if (root != null) WhatsAppWebManager.get().clearHiddenParent(root);
         if (fileChooserCallback != null) fileChooserCallback.onReceiveValue(null);
+        if (pendingMicRequest != null) {
+            pendingMicRequest.deny();
+            pendingMicRequest = null;
+        }
         if (webView != null) {
             webView.removeJavascriptInterface("AndroidBridge");
             webView.destroy();

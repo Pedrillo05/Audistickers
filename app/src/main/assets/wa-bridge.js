@@ -1,6 +1,45 @@
 /* Copiado de wa-audio-sticker-extension-v2/background.js (funciones MAIN, sin chrome.*). */
 (function () {
 "use strict";
+/** Resumen EXIF (metadatos del paquete) del WebP que se envía. */
+function jsonExifDetail(input) {
+  try {
+    const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+    const fourcc = (o) => String.fromCharCode(bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]);
+    const u32 = (a, o) => ((a[o] | (a[o + 1] << 8) | (a[o + 2] << 16) | (a[o + 3] << 24)) >>> 0);
+    if (bytes.length < 12 || fourcc(0) !== "RIFF" || fourcc(8) !== "WEBP") return "no es un WebP (RIFF/WEBP)";
+    let flags = null;
+    let exif = null;
+    let offset = 12;
+    while (offset + 8 <= bytes.length) {
+      const id = fourcc(offset);
+      const size = u32(bytes, offset + 4);
+      const start = offset + 8;
+      const end = start + size;
+      if (end > bytes.length) break;
+      if (id === "VP8X" && size >= 1) flags = bytes[start];
+      if (id === "EXIF") { exif = bytes.subarray(start, end); break; }
+      offset = end + (size & 1);
+    }
+    const flagOn = flags !== null && (flags & 0x08) !== 0;
+    if (!exif) return `sin chunk EXIF (${flags === null ? "sin VP8X" : flagOn ? "bit EXIF activo sin chunk" : "bit EXIF inactivo"})`;
+    if (exif.length < 26 || exif[0] !== 0x49 || exif[1] !== 0x49 || exif[2] !== 0x2a || exif[3] !== 0) return "chunk EXIF presente pero cabecera TIFF inválida";
+    const ifd = u32(exif, 4);
+    const entry = ifd + 2;
+    if (entry + 12 > exif.length) return "chunk EXIF presente pero entrada ilegible";
+    const count = u32(exif, entry + 4);
+    const valueOffset = u32(exif, entry + 8);
+    if (valueOffset + count > exif.length) return "chunk EXIF presente pero valor fuera de rango";
+    const json = JSON.parse(new TextDecoder("utf-8").decode(exif.subarray(valueOffset, valueOffset + count)));
+    const name = String(json["sticker-pack-name"] || "");
+    const publisher = String(json["sticker-pack-publisher"] || "");
+    const id = String(json["sticker-pack-id"] || "");
+    return `EXIF presente${flagOn ? " · bit activo" : " · bit inactivo"} · paquete «${name}» · autor «${publisher}»${id ? ` · id ${id.slice(0, 8)}…` : ""}`;
+  } catch (error) {
+    return `EXIF ilegible: ${error?.message || String(error)}`;
+  }
+}
+
 // Lee el estado de la función sonora y del chat activo.
 function getActiveChatInfo() {
   const find = (name) => {
@@ -305,6 +344,7 @@ async function sendSoundStickerInWhatsAppInner(payload) {
       audioMetadataAccepted,
       audioRegistered: audioInfo.registered,
       audioDetail: audioInfo.detail,
+      exifDetail: jsonExifDetail(webpBytes),
     };
     if (mode !== "self") {
       return { ...baseResult, ok: true, message: `Sticker sonoro enviado al destino abierto (${label}).` };
@@ -348,9 +388,9 @@ async function sendSoundStickerInWhatsAppInner(payload) {
         React.createElement(flow.ForwardMessageFlowLoadable, { msgs: [typeof unproxy === "function" ? unproxy(model) : model], onClose: close }),
         { transition: "modal-flow" },
       );
-      return { ok: true, message: "Sticker sonoro guardado en tu chat «Tú». Elige en WhatsApp Web a quién reenviarlo." };
+      return { ...baseResult, ok: true, message: "Sticker sonoro guardado en tu chat «Tú». Elige en WhatsApp Web a quién reenviarlo." };
     } catch (error) {
-      return { ok: true, message: `Sticker guardado en tu chat «Tú», pero no pude abrir Reenviar (${error?.message || "error"}). Ábrelo y reenvíalo manualmente.` };
+      return { ...baseResult, ok: true, message: `Sticker guardado en tu chat «Tú», pero no pude abrir Reenviar (${error?.message || "error"}). Ábrelo y reenvíalo manualmente.` };
     }
   } catch (error) {
     const message = `[${stage}] ${error?.message || "Error desconocido."}`;

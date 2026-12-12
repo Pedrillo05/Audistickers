@@ -2,6 +2,15 @@ plugins {
     id "com.android.application"
 }
 
+// Firma de release: se lee de keystore.properties (ignorado por git) para que
+// ni la ruta ni la contraseña del keystore queden en el repositorio.
+// Sin ese archivo, el build de release sale sin firmar; assembleDebug no se toca.
+def keystoreProperties = new Properties()
+def keystorePropertiesFile = rootProject.file("keystore.properties")
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withInputStream { stream -> keystoreProperties.load(stream) }
+}
+
 android {
     namespace "com.audistickers.mobile"
     compileSdk 36
@@ -10,12 +19,33 @@ android {
         applicationId "com.audistickers.mobile"
         minSdk 26
         targetSdk 35
-        versionCode 1
-        versionName "0.1.0"
+        versionCode 3
+        versionName "0.4.0"
     }
 
-    androidResources {
-        noCompress += ["wasm"]
+    signingConfigs {
+        release {
+            def storePath = keystoreProperties.getProperty("storeFile")
+            if (storePath) {
+                storeFile rootProject.file(storePath)
+                storePassword keystoreProperties.getProperty("storePassword")
+                keyAlias keystoreProperties.getProperty("keyAlias")
+                keyPassword keystoreProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // Sin minificación: el puente JavaScript depende de nombres visibles.
+            minifyEnabled false
+            shrinkResources false
+            // Confirmado explícitamente: el release NO es depurable.
+            debuggable false
+            if (keystoreProperties.getProperty("storeFile")) {
+                signingConfig signingConfigs.release
+            }
+        }
     }
 }
 

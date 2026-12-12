@@ -20,6 +20,12 @@ local.properties
 *.pepk
 *.p12
 *.pem
+keystore.properties
+keystore/
+
+# Builds descargados / artefactos sueltos
+*.apk
+*.aab
 
 # Captures / profiling
 captures/

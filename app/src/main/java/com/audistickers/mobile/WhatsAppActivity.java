@@ -1,6 +1,7 @@
 package com.audistickers.mobile;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.os.Bundle;
@@ -78,7 +79,48 @@ public final class WhatsAppActivity extends Activity {
 
         bar.addView(titles, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+
+        Button reload = new Button(this);
+        reload.setText("Recargar");
+        styleAction(reload);
+        reload.setContentDescription("Recargar WhatsApp Web");
+        reload.setOnClickListener((view) -> WhatsAppWebManager.get().reload());
+        actions.addView(reload);
+
+        Button logout = new Button(this);
+        logout.setText("Salir");
+        styleAction(logout);
+        logout.setContentDescription("Cerrar sesión de WhatsApp Web");
+        logout.setOnClickListener((view) -> confirmLogout());
+        actions.addView(logout);
+
+        bar.addView(actions, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return bar;
+    }
+
+    /** Botones de texto pequeños para la barra superior. */
+    private void styleAction(Button button) {
+        button.setTextSize(11);
+        button.setTextColor(Color.rgb(18, 216, 255));
+        button.setBackgroundColor(Color.TRANSPARENT);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setPadding(dp(8), dp(6), dp(8), dp(6));
+    }
+
+    private void confirmLogout() {
+        new AlertDialog.Builder(this)
+                .setTitle("Cerrar sesión")
+                .setMessage("Se borran las cookies y el almacenamiento de WhatsApp Web de este dispositivo. "
+                        + "Para volver a enviar tendrás que vincular el teléfono otra vez.")
+                .setPositiveButton("Cerrar sesión", (dialog, which) -> WhatsAppWebManager.get().logout())
+                .setNegativeButton("Cancelar", null)
+                .show();
     }
 
     private int dp(int value) {
