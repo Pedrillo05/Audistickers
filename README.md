@@ -37,6 +37,25 @@ un asistente por pasos, biblioteca local y envío experimental por WhatsApp Web.
   vinculación de WhatsApp, borrado de biblioteca/caché, licencias y política
   de privacidad.
 
+## Capturas
+
+Así se ve el asistente por pasos, en orden de flujo:
+
+**1 · Fuente** — elegir el clip, encuadre 1:1 (rellenar/ajustar), línea
+temporal para buscar el momento y duración del sticker.
+
+![Paso 1 · Fuente: elegir el clip con encuadre 1:1, línea temporal para buscar el momento y duración del sticker](docs/screenshots/01-fuente.jpg)
+
+**2 · Audio** — origen del sonido (audio original del video o archivo
+externo) con las opciones avanzadas de procesado y sincronía.
+
+![Paso 2 · Audio: selector de sonido del sticker con audio original del video y bloque avanzado de procesado y sincronía](docs/screenshots/02-audio.jpg)
+
+**3 · Estilo** — texto opcional sobre el sticker, forma, filtro y el bloque
+Avanzado con los metadatos que WhatsApp muestra al tocar el sticker.
+
+![Paso 3 · Estilo: texto sobre el sticker, forma y filtro, y metadatos del sticker en el bloque Avanzado](docs/screenshots/03-estilo.jpg)
+
 ## Compilación
 
 Requisitos:
