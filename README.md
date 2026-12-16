@@ -47,12 +47,32 @@ Así se ve el asistente por pasos, en orden de flujo:
 - **Creación local:** FFmpeg compilado a WebAssembly corre dentro de la app; el WebP se ajusta solo hasta caber en el límite de 1 MB de WhatsApp.
 - **Biblioteca local:** guardar, ver, reenviar y borrar stickers en el almacenamiento interno.
 - **Envío experimental:** guarda el sticker en tu chat «Tú» mediante WhatsApp Web en segundo plano (sin teclado y sin navegar a otras páginas). También hay descarga directa y compartir por otras apps.
+- **Compartir desde otras apps:** Aparece en el menú **Compartir** de Android (TikTok, galería, gestor de archivos…): el video, la imagen o el audio compartido se abre en el paso 1 (hasta 80 MB, sin permisos nuevos). Un enlace compartido se **descarga en el flavor full** (TikTok y sitios compatibles con yt-dlp); en el flavor lite muestra un aviso.
 - **Ajustes:** paquete por defecto, calidad y tamaño máximo de salida, vinculación de WhatsApp, borrado de biblioteca/caché, licencias y política de privacidad.
 - **Sin cuentas, sin analítica, sin telemetría:** todo el procesamiento ocurre en tu dispositivo.
 
-## ⬇️ Descarga
+## 🚀 Instalación rápida
 
-- Descarga la última versión estable desde [GitHub releases](https://github.com/Pedrillo05/Audistickers/releases/latest).
+Hay dos versiones en la sección *Activos* del
+[release v0.5.2](https://github.com/Pedrillo05/Audistickers/releases/tag/v0.5.2):
+
+- **`Audistickers-v0.5.2-lite.apk`** (≈ 13 MB) — la app ligera de siempre:
+  los enlaces compartidos solo muestran un aviso.
+- **`Audistickers-v0.5.2-full.apk`** (≈ 32 MB, solo **arm64-v8a**) — añade el
+  **descargador de enlaces** (yt-dlp): al compartir un enlace de TikTok (u
+  otro sitio compatible) el video se descarga y se abre en el paso 1.
+
+1. Descarga el APK que prefieras desde la sección *Activos* del release.
+2. Transfiérelo al teléfono (o ábrelo desde el navegador del dispositivo).
+3. Si Android lo pide, permite la **instalación de aplicaciones de orígenes
+   desconocidos** para el gestor que lo abra.
+4. Confirma. La app no pide cuenta; solo pide micrófono (si grabas audio) e
+   internet (motor FFmpeg local, WhatsApp Web y, en full, el descargador).
+
+| Archivo | SHA-256 |
+|---|---|
+| `Audistickers-v0.5.2-lite.apk` | `f00a810679fdfc277e565a245513a072d37bb23b422b3f8e80d27b95990dcbe1` |
+| `Audistickers-v0.5.2-full.apk` | `7040b9541ded19f581a0b975dd938af51ca579f583f0809d68b0cfed949c45a7` |
 
 ## ⚠️ Aviso
 
@@ -62,6 +82,7 @@ Así se ve el asistente por pasos, en orden de flujo:
 
 - Todo el procesamiento de video y audio es **local**; no hay servidores, analítica, cuentas ni telemetría.
 - La única conexión de red de la interfaz del creador es con el propio WebView local; WhatsApp Web (pantalla de vinculación/envío) se conecta a `web.whatsapp.com` con tu propia sesión.
+- Un archivo que compartes desde otra app se copia **temporalmente a la caché** de la app para abrirlo en el paso 1 y no sale del teléfono. Los enlaces compartidos **solo muestran un aviso** en el flavor lite; en el flavor full se **descargan directamente desde el sitio de origen** (sin servidores intermedios de Audistickers, máximo 80 MB) y la copia se borra igual con Ajustes → Almacenamiento.
 - Ajustes → Almacenamiento permite borrar la biblioteca y la caché.
 
 Detalle completo en **Ajustes → Acerca de → Política de privacidad**.
@@ -112,7 +133,9 @@ app/src/main/assets/        Creador móvil (HTML/CSS/JS) + motor FFmpeg wasm
   webp-exif.js              Lectura/escritura de metadatos EXIF del WebP
   wa-bridge.js              Inserción del sticker en WhatsApp Web
   vendor/ffmpeg/            @ffmpeg/ffmpeg + @ffmpeg/core (wasm)
-app/src/main/java/.../      MainActivity, WhatsAppActivity, WhatsAppWebManager
+app/src/main/java/.../      MainActivity, WhatsAppActivity, WhatsAppWebManager, DiagLog
+app/src/full/java/.../      LinkDownloader real (yt-dlp vía youtubedl-android)
+app/src/lite/java/.../      LinkDownloader aviso (sin descarga)
 app/src/main/res/           Icono adaptativo y estilos
 ```
 
@@ -149,4 +172,5 @@ Los componentes de terceros y sus licencias (FFmpeg GPL-2.0-or-later, @ffmpeg/ff
 
 - El envío por WhatsApp Web es **experimental**: depende de la interfaz de WhatsApp Web y puede romperse sin aviso.
 - El límite de 1 MB por sticker es una restricción de WhatsApp.
+- **Compartir desde otras apps** abre archivos (video/imagen/audio) hasta 80 MB. En el flavor **full**, compartir un **enlace** (TikTok, etc.) lo descarga con yt-dlp y lo abre en el paso 1; en el flavor **lite** solo se muestra un aviso. El flavor full solo existe para **arm64-v8a** y no incluye ffmpeg nativo: los sitios que exigen fusionar pistas separadas (p. ej. YouTube) fallan con el error de yt-dlp. Si prefieres el archivo directo, guarda el video en la galería y compártelo desde ahí (funciona en ambos flavors).
 - No hay verificación automática en dispositivo emulado; las pruebas reales se hacen en un teléfono físico.

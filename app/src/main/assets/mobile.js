@@ -441,7 +441,14 @@ function setupEditor(name, message) {
 }
 
 visualInput.addEventListener("change", () => {
-  const file = visualInput.files?.[0];
+  handleVisualFile(visualInput.files?.[0]);
+});
+
+/**
+ * Carga la fuente visual (video o imagen) y la deja lista en el paso 1.
+ * Lo usan el selector de archivos y el menú Compartir de Android.
+ */
+function handleVisualFile(file) {
   if (!file) return;
   if (file.size > 80 * 1024 * 1024) {
     visualInput.value = "";
@@ -495,7 +502,7 @@ visualInput.addEventListener("change", () => {
     setupEditor(file.name, "Video listo. Busca el instante y prueba el fragmento.");
   };
   video.onerror = () => showStatus("El navegador del teléfono no pudo abrir este video. Prueba MP4 H.264.", true);
-});
+}
 
 startRange.addEventListener("input", () => {
   const maxStart = Math.max(0, videoDuration - clipDuration());
@@ -520,8 +527,13 @@ $("audioMode").addEventListener("change", () => {
   // Se corta la grabación si cambias de modo, pero lo grabado se conserva.
   if (mode !== "record" && recording) stopRecording(true);
 });
-audioInput.addEventListener("change", async () => {
-  audioFile = audioInput.files?.[0] || null;
+audioInput.addEventListener("change", () => {
+  handleAudioFile(audioInput.files?.[0] || null);
+});
+
+/** Carga la pista de audio elegida (selector o menú Compartir de Android). */
+async function handleAudioFile(file) {
+  audioFile = file;
   if (!audioFile) return;
   if (audioFile.size > 50 * 1024 * 1024) {
     audioInput.value = ""; audioFile = null;
@@ -534,7 +546,7 @@ audioInput.addEventListener("change", async () => {
     updateTimeline();
     showStatus(`Audio listo (${audioDuration.toFixed(1)} s).`);
   } catch (error) { showStatus(error.message, true); }
-});
+}
 $("audioStart").addEventListener("input", () => { $("audioStartLabel").textContent = Number($("audioStart").value).toFixed(1); });
 
 // ---- Grabación directa con el micrófono (RECORD_AUDIO + onPermissionRequest) ----
@@ -1111,7 +1123,11 @@ $("diagnoseBtn")?.addEventListener("click", () => {
 });
 
 $("sendWhatsAppBtn").addEventListener("click", async () => {
-  if (!outputWebpUrl || !outputOggUrl) return;
+  if (!outputWebpUrl || !outputOggUrl) {
+    // Diagnóstico: aquí el botón se quedaba en silencio total.
+    console.warn("sendWhatsAppBtn: sin outputWebpUrl/outputOggUrl (¿sticker no creado en esta sesión?)");
+    return;
+  }
   const button = $("sendWhatsAppBtn");
   const status = $("whatsappSendStatus");
   button.disabled = true;
@@ -1193,6 +1209,43 @@ window.AudistickersWhatsAppState = (state) => {
   }
 };
 window.AudistickersWhatsAppState("loading");
+
+// ---- Compartir desde otras apps (lo llama MainActivity con el archivo copiado a caché) ----
+window.AudistickersSharedFile = async (url, name, mime) => {
+  try {
+    const response = await fetch(url);
+    const blob = await response.blob();
+    if (!blob.size) {
+      showStatus("No se pudo abrir el archivo compartido.", true);
+      return;
+    }
+    const type = mime || blob.type || "";
+    const file = new File([blob], name || "compartido", { type });
+    if (type.startsWith("audio/")) {
+      // Un audio no puede ser la fuente: se carga como pista del paso 2.
+      $("audioMode").value = "file";
+      $("audioMode").dispatchEvent(new Event("change"));
+      await handleAudioFile(file);
+      if (audioFile === file) {
+        showStatus(`Audio compartido cargado (${audioDuration.toFixed(1)} s). Se usará en el paso 2.`);
+      }
+      return;
+    }
+    if (!type.startsWith("video/") && !type.startsWith("image/")) {
+      showStatus("Comparte un video (MP4, WebM o MOV) o una imagen (JPG, PNG o GIF).", true);
+      return;
+    }
+    handleVisualFile(file);
+  } catch (error) {
+    showStatus("No se pudo abrir el archivo compartido.", true);
+  }
+};
+
+// Enlace compartido: aviso amable (sin rojo) — esta app no descarga videos.
+window.AudistickersSharedNotice = (message) => {
+  goToStep(1);
+  showStatus(message, false);
+};
 
 $("whatsappBtn")?.addEventListener("click", () => {
   if (window.AndroidBridge?.openWhatsApp) {

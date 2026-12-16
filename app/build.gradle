@@ -19,8 +19,25 @@ android {
         applicationId "com.audistickers.mobile"
         minSdk 26
         targetSdk 35
-        versionCode 3
-        versionName "0.4.0"
+        versionCode 6
+        versionName "0.5.2"
+    }
+
+    // Dos sabores: «lite» es la app ligera de siempre (los enlaces solo muestran
+    // un aviso) y «full» añade el descargador de enlaces (yt-dlp). El descargador
+    // solo viaja en arm64-v8a para mantener un APK razonable; los móviles
+    // actuales (incluido el del autor) son arm64.
+    flavorDimensions "dist"
+    productFlavors {
+        lite {
+            dimension "dist"
+        }
+        full {
+            dimension "dist"
+            ndk {
+                abiFilters "arm64-v8a"
+            }
+        }
     }
 
     signingConfigs {
@@ -47,9 +64,23 @@ android {
             }
         }
     }
+
+    // Requisito de youtubedl-android (README oficial): extractNativeLibs=true.
+    // Sin esto, el instalador no extrae libpython.zip.so a nativeLibraryDir y
+    // YoutubeDL.init() falla con «failed to initialize» (diagnosticado con el
+    // registro del usuario: fallo en 62 ms al descomprimir un zip inexistente).
+    // Consecuencia positiva: los .so pasan a ir comprimidos en el APK.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
 }
 
 dependencies {
     implementation "androidx.webkit:webkit:1.18.0"
     implementation "androidx.core:core:1.17.0"
+    // Solo el flavor «full»: descargador de enlaces con yt-dlp (GPL-3.0,
+    // compatible con la licencia del proyecto; ver NOTICE §6).
+    fullImplementation "io.github.junkfood02.youtubedl-android:library:0.18.1"
 }

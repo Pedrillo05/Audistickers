@@ -125,3 +125,37 @@ mipmap) es obra original del proyecto.
 
 «WhatsApp» es una marca registrada de WhatsApp LLC / Meta Platforms, Inc.
 Audistickers no está afiliada, asociada ni respaldada por WhatsApp ni por Meta.
+
+
+6. Bibliotecas del flavor «full» (descargador de enlaces)
+---------------------------------------------------------
+
+El flavor «full» añade las siguientes dependencias (el flavor «lite» no las
+incluye):
+
+  io.github.junkfood02.youtubedl-android:library:0.18.1 (y su módulo
+  common:0.18.1)                                    GPL-3.0
+    Puente Java/Kotlin de yt-dlp para Android.
+    https://github.com/yausername/youtubedl-android
+
+  yt-dlp 2025.11.12 (binario incluido como recurso raw/ytdlp)
+                                                      Unlicense
+    https://github.com/yt-dlp/yt-dlp
+
+  CPython (libpython.so, libpython.zip.so)            PSF License 2.0
+    https://www.python.org/
+
+  QuickJS (libqjs.so)                                MIT
+    https://bellard.org/quickjs/
+
+  com.fasterxml.jackson.core:jackson-databind:2.11.1
+  com.fasterxml.jackson.core:jackson-annotations:2.11.1
+  commons-io:commons-io:2.5
+  org.jetbrains.kotlin:kotlin-stdlib-jdk8:1.7.22
+  androidx.appcompat:appcompat:1.4.2
+  androidx.core:core-ktx:1.8.0               Apache License 2.0
+    https://www.apache.org/licenses/LICENSE-2.0
+
+Todos son compatibles con la licencia GPL-3.0 del proyecto. yt-dlp se
+actualiza cambiando la versión de la dependencia en app/build.gradle (o en
+tiempo de ejecución con updateYoutubeDL, pendiente de integrar).

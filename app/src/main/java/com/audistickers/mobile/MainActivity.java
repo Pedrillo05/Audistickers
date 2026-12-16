@@ -6,6 +6,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
@@ -14,6 +15,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.OpenableColumns;
 import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
@@ -23,6 +25,7 @@ import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.Button;
@@ -41,15 +44,21 @@ import androidx.webkit.WebViewClientCompat;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public final class MainActivity extends Activity {
     private static final int FILE_CHOOSER_REQUEST = 401;
@@ -79,9 +88,44 @@ public final class MainActivity extends Activity {
     private String pendingSaveMime;
     private String pendingSaveName;
 
+    // ---- Compartir desde otras apps (menú Compartir de Android) ----
+    /** Límite de tamaño de un archivo compartido (igual que el del paso 1). */
+    private static final long MAX_SHARED_BYTES = 80L * 1024 * 1024;
+    /** Ruta local (mismo origen que los assets) por la que la WebView lee la copia. */
+    private static final String SHARE_PATH = "/share/shared";
+    /** Copia temporal del archivo compartido; se sirve a la WebView y se borra con la caché. */
+    private static volatile File sharedFile;
+    private static volatile String sharedMime = "";
+    private static volatile boolean sharedFilePending;
+    private static volatile String sharedName = "";
+    /** Aviso pendiente (enlace compartido o error de copia) hasta que la página esté lista. */
+    private static volatile String pendingShareNotice;
+    private final Handler shareHandler = new Handler(Looper.getMainLooper());
+    /**
+     * Actividad viva. El estado de arriba es estático a propósito: si Android
+     * destruye la actividad a mitad de una descarga (pantalla apagada, cambio
+     * de memoria), la nueva instancia recupera el aviso o el archivo pendiente
+     * en onCreate() en lugar de perderlos en silencio.
+     */
+    private static volatile MainActivity current;
+
+    /** Entrega lo pendiente a la actividad viva (si la hay) en el hilo principal. */
+    private static void dispatchToCurrent() {
+        new Handler(Looper.getMainLooper()).post(() -> {
+            MainActivity activity = current;
+            if (activity != null) activity.dispatchShareToWeb(0);
+        });
+    }
+
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        DiagLog.init(getApplicationContext());
+        current = this;
+        DiagLog.log("MainActivity onCreate (restaurada="
+                + (savedInstanceState != null) + ", avisoPendiente="
+                + (pendingShareNotice != null) + ", archivoPendiente="
+                + sharedFilePending + ")");
         getWindow().setStatusBarColor(android.graphics.Color.rgb(7, 16, 36));
         getWindow().setNavigationBarColor(android.graphics.Color.rgb(7, 16, 36));
 
@@ -109,7 +153,12 @@ public final class MainActivity extends Activity {
             @Override
             public android.webkit.WebResourceResponse shouldInterceptRequest(
                     @NonNull WebView view, @NonNull WebResourceRequest request) {
-                return assetLoader.shouldInterceptRequest(request.getUrl());
+                Uri uri = request.getUrl();
+                // Copia local del archivo compartido desde otra app (mismo origen).
+                if (APP_HOST.equals(uri.getHost()) && SHARE_PATH.equals(uri.getPath())) {
+                    return serveSharedFile();
+                }
+                return assetLoader.shouldInterceptRequest(uri);
             }
 
             @Override
@@ -181,6 +230,20 @@ public final class MainActivity extends Activity {
                     if (pendingMicRequest == request) pendingMicRequest = null;
                 });
             }
+
+            /** Errores y avisos de la página (mobile.js) al registro de diagnóstico. */
+            @Override
+            public boolean onConsoleMessage(android.webkit.ConsoleMessage consoleMessage) {
+                android.webkit.ConsoleMessage.MessageLevel level =
+                        consoleMessage.messageLevel();
+                if (level == android.webkit.ConsoleMessage.MessageLevel.ERROR
+                        || level == android.webkit.ConsoleMessage.MessageLevel.WARNING) {
+                    DiagLog.log("página [" + level + "] " + consoleMessage.message()
+                            + " (" + consoleMessage.sourceId() + ":"
+                            + consoleMessage.lineNumber() + ")");
+                }
+                return super.onConsoleMessage(consoleMessage);
+            }
         });
         webView.addJavascriptInterface(new AndroidBridge(), "AndroidBridge");
 
@@ -194,6 +257,394 @@ public final class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         webView.loadUrl("https://" + APP_HOST + "/assets/mobile.html");
+        // Compartir con la app cerrada: el intent de llegada se procesa aquí y,
+        // si la página aún no está lista, se espera en dispatchShareToWeb().
+        handleShareIntent(getIntent());
+        // Si la actividad fue destruida a mitad de una descarga, el estado
+        // pendiente (aviso o archivo) sobrevive en campos estáticos: se reentrega.
+        dispatchShareToWeb(0);
+    }
+
+    /** Entrega de la actividad existente cuando el usuario comparte con la app abierta. */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleShareIntent(intent);
+    }
+
+    /**
+     * Compartir desde otras apps: un archivo (en cualquier campo por el que lo
+     * envíe el emisor) se copia a la caché y se abre en el paso 1 como si lo
+     * hubiera elegido el usuario; un enlace de texto muestra un aviso amable
+     * (esta app no descarga videos). Se consume el intent aquí para que
+     * onResume/onNewIntent no lo procesen dos veces.
+     */
+    private void handleShareIntent(@Nullable Intent intent) {
+        if (intent == null) return;
+        String action = intent.getAction();
+        boolean isSend = Intent.ACTION_SEND.equals(action);
+        boolean isSendMultiple = Intent.ACTION_SEND_MULTIPLE.equals(action);
+        boolean isView = Intent.ACTION_VIEW.equals(action);
+        if (!isSend && !isSendMultiple && !isView) return;
+        String originalAction = action; // se guarda antes de consumir el intent
+        intent.setAction(Intent.ACTION_MAIN);
+        DiagLog.log("share intent recibido: " + action);
+
+        Uri stream = extractSharedStream(intent);
+        if (stream != null) {
+            DiagLog.log("share: archivo detectado " + stream);
+            // Feedback inmediato: el usuario ve que algo llega (antes: silencio).
+            Toast.makeText(this, "Recibiendo el archivo compartido…",
+                    Toast.LENGTH_SHORT).show();
+            pendingShareNotice = "Recibiendo el archivo compartido…";
+            dispatchShareToWeb(0);
+            copySharedFile(stream);
+            return;
+        }
+        String text = extractSharedText(intent);
+        if (text != null && !text.trim().isEmpty()) {
+            String preview = text.replaceAll("\\s+", " ").trim();
+            if (preview.length() > 150) preview = preview.substring(0, 150) + "…";
+            DiagLog.log("share: texto=\"" + preview + "\"");
+            String url = findHttpUrl(text);
+            DiagLog.log("share: url=" + url + ", descargador disponible="
+                    + LinkDownloader.isAvailable());
+            if (url != null && LinkDownloader.isAvailable()) {
+                // Flavor «full»: el enlace se descarga y se abre en el paso 1.
+                startLinkDownload(url);
+                return;
+            }
+            pendingShareNotice = "Audistickers no descarga videos de otras apps. "
+                    + "Descarga el video con tu app favorita y compártelo aquí.";
+            dispatchShareToWeb(0);
+            return;
+        }
+        // Nada legible: antes esto quedaba en silencio; ahora se avisa con detalle.
+        DiagLog.log("share: sin texto ni archivo legible");
+        pendingShareNotice = "No se pudo leer lo que compartiste ("
+                + describeIntent(intent, originalAction) + "). "
+                + "Prueba a guardar el video en la galería y compartirlo desde ahí.";
+        dispatchShareToWeb(0);
+    }
+
+    /** Busca el archivo compartido en todos los campos que usan las apps. */
+    @Nullable
+    private Uri extractSharedStream(Intent intent) {
+        try {
+            Uri single = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (single != null) return single;
+        } catch (Exception ignored) {
+            // Tipo inesperado: se sigue con los demás campos.
+        }
+        try {
+            ArrayList<Uri> streams = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (streams != null && !streams.isEmpty()) return streams.get(0);
+        } catch (Exception ignored) {
+            // Algunas apps meten la lista en un extra no estándar.
+        }
+        Uri data = intent.getData();
+        if (data != null) {
+            String scheme = data.getScheme();
+            // Un enlace http(s) no es un archivo: se trata como texto (más abajo).
+            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+                return data;
+            }
+        }
+        ClipData clip = intent.getClipData();
+        if (clip != null) {
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                Uri uri = clip.getItemAt(i).getUri();
+                if (uri != null) {
+                    String scheme = uri.getScheme();
+                    if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+                        return uri;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Texto o enlace compartido, venga por donde venga. */
+    @Nullable
+    private String extractSharedText(Intent intent) {
+        CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        if (text == null) text = intent.getCharSequenceExtra(Intent.EXTRA_HTML_TEXT);
+        if (text == null) text = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT);
+        if (text != null && !text.toString().trim().isEmpty()) return text.toString();
+        Uri data = intent.getData();
+        if (data != null && data.toString().startsWith("http")) return data.toString();
+        return null;
+    }
+
+    /** Primer enlace http(s) de un texto compartido (así lo envía TikTok). */
+    @Nullable
+    private static String findHttpUrl(String text) {
+        Matcher matcher = URL_PATTERN.matcher(text);
+        if (!matcher.find()) return null;
+        // Signos de puntuación finales que no forman parte del enlace.
+        return matcher.group().replaceAll("[.,!?;:'\"…]+$", "");
+    }
+
+    private static final Pattern URL_PATTERN = Pattern.compile("https?://[^\\s<>\"']+");
+
+    /**
+     * Flavor «full»: descarga el enlace compartido con yt-dlp y, al terminar,
+     * entrega el archivo al paso 1 por el mismo conducto que un archivo
+     * compartido. El estado («Descargando… 45%») se muestra mientras tanto.
+     */
+    private void startLinkDownload(String url) {
+        DiagLog.log("startLinkDownload: " + url);
+        Toast.makeText(this, "Descargando el enlace compartido…",
+                Toast.LENGTH_SHORT).show();
+        pendingShareNotice = "Preparando la descarga…";
+        dispatchShareToWeb(0);
+        LinkDownloader.start(getApplicationContext(), url, new LinkDownloader.Listener() {
+            @Override
+            public void onProgress(String message) {
+                // Estado estático + entrega a la actividad viva: aunque la
+                // actividad se recicle a mitad de descarga, el aviso no se pierde.
+                pendingShareNotice = message;
+                dispatchToCurrent();
+            }
+
+            @Override
+            public void onSuccess(File file, String name, String mime) {
+                DiagLog.log("listener onSuccess: " + name + " (" + file.length()
+                        + " bytes, " + mime + ")");
+                sharedName = name;
+                sharedMime = mime;
+                sharedFile = file;
+                sharedFilePending = true;
+                pendingShareNotice = null; // el archivo sustituye al aviso
+                dispatchToCurrent();
+            }
+
+            @Override
+            public void onError(String message) {
+                DiagLog.log("listener onError: " + message);
+                pendingShareNotice = message;
+                dispatchToCurrent();
+            }
+        });
+    }
+
+    /** Resumen corto de lo que traía el intent (solo nombres de extras, sin valores). */
+    private static String describeIntent(Intent intent, @Nullable String action) {
+        StringBuilder info = new StringBuilder();
+        if (action != null) {
+            int dot = action.lastIndexOf('.');
+            info.append(dot >= 0 ? action.substring(dot + 1) : action);
+        }
+        try {
+            if (intent.getExtras() != null) {
+                for (String key : intent.getExtras().keySet()) {
+                    info.append(" · ").append(key);
+                }
+            }
+        } catch (Exception ignored) {
+            // Sin lista de extras: se queda con la acción.
+        }
+        return info.length() == 0 ? "sin datos" : info.toString();
+    }
+
+    /** Copia el archivo compartido a la caché respetando el límite de 80 MB. */
+    private void copySharedFile(Uri uri) {
+        new Thread(() -> {
+            File destination = null;
+            try {
+                String name = resolveSharedName(uri);
+                String mime = resolveSharedMime(uri, name);
+                File dir = new File(getCacheDir(), "share");
+                if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("cache");
+                File[] previous = dir.listFiles();
+                String fileName = safeName(name);
+                if (fileName.length() > 80) {
+                    int dot = fileName.lastIndexOf('.');
+                    String extension = dot > 0 && fileName.length() - dot <= 12
+                            ? fileName.substring(dot) : "";
+                    fileName = fileName.substring(0, 80 - extension.length()) + extension;
+                }
+                destination = new File(dir, fileName);
+                long copied = 0;
+                try (InputStream input = getContentResolver().openInputStream(uri)) {
+                    if (input == null) throw new IllegalStateException("unreadable");
+                    try (OutputStream output = new FileOutputStream(destination)) {
+                        byte[] buffer = new byte[64 * 1024];
+                        int read;
+                        while ((read = input.read(buffer)) > 0) {
+                            copied += read;
+                            if (copied > MAX_SHARED_BYTES) {
+                                destination.delete();
+                                pendingShareNotice = "Este archivo supera 80 MB. Usa uno "
+                                        + "más pequeño para evitar que el teléfono se quede "
+                                        + "sin memoria.";
+                                runOnUiThread(() -> dispatchShareToWeb(0));
+                                return;
+                            }
+                            output.write(buffer, 0, read);
+                        }
+                    }
+                }
+                if (copied == 0) {
+                    destination.delete();
+                    pendingShareNotice = "No se pudo leer el archivo que compartiste.";
+                    runOnUiThread(() -> dispatchShareToWeb(0));
+                    return;
+                }
+                // Solo se conserva la copia más reciente (no acumular caché).
+                if (previous != null) {
+                    for (File file : previous) {
+                        if (!file.equals(destination)) file.delete();
+                    }
+                }
+                sharedName = name;
+                sharedMime = mime;
+                sharedFile = destination;
+                sharedFilePending = true;
+                runOnUiThread(() -> dispatchShareToWeb(0));
+            } catch (Exception error) {
+                if (destination != null) destination.delete();
+                pendingShareNotice = "No se pudo abrir el archivo que compartiste.";
+                runOnUiThread(() -> dispatchShareToWeb(0));
+            }
+        }, "AudistickersShare").start();
+    }
+
+    /** Nombre visible del archivo compartido (o un nombre con extensión de respaldo). */
+    private String resolveSharedName(Uri uri) {
+        try (Cursor cursor = getContentResolver().query(uri,
+                new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (index >= 0) {
+                    String name = cursor.getString(index);
+                    if (name != null && !name.trim().isEmpty()) return name.trim();
+                }
+            }
+        } catch (Exception ignored) {
+            // Sin nombre: se usa el de respaldo calculado con el MIME.
+        }
+        return "compartido" + extensionForMime(resolveSharedMime(uri, null));
+    }
+
+    /** MIME del contenido; si el proveedor no lo da, se deduce del nombre. */
+    private String resolveSharedMime(Uri uri, @Nullable String name) {
+        try {
+            String mime = getContentResolver().getType(uri);
+            if (mime != null && !mime.isEmpty() && !"application/octet-stream".equals(mime)) {
+                return mime;
+            }
+        } catch (Exception ignored) {
+            // Se sigue con la deducción por extensión.
+        }
+        return guessMime(name);
+    }
+
+    private static String guessMime(@Nullable String name) {
+        String lower = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".mp4") || lower.endsWith(".m4v")) return "video/mp4";
+        if (lower.endsWith(".webm")) return "video/webm";
+        if (lower.endsWith(".mov")) return "video/quicktime";
+        if (lower.endsWith(".3gp")) return "video/3gpp";
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".gif")) return "image/gif";
+        if (lower.endsWith(".webp")) return "image/webp";
+        if (lower.endsWith(".mp3")) return "audio/mpeg";
+        if (lower.endsWith(".m4a")) return "audio/mp4";
+        if (lower.endsWith(".wav")) return "audio/wav";
+        if (lower.endsWith(".ogg") || lower.endsWith(".oga")) return "audio/ogg";
+        return "application/octet-stream";
+    }
+
+    private static String extensionForMime(String mime) {
+        if ("video/mp4".equals(mime)) return ".mp4";
+        if ("video/webm".equals(mime)) return ".webm";
+        if ("video/quicktime".equals(mime)) return ".mov";
+        if ("video/3gpp".equals(mime)) return ".3gp";
+        if ("image/jpeg".equals(mime)) return ".jpg";
+        if ("image/png".equals(mime)) return ".png";
+        if ("image/gif".equals(mime)) return ".gif";
+        if ("image/webp".equals(mime)) return ".webp";
+        if ("audio/mpeg".equals(mime)) return ".mp3";
+        if ("audio/mp4".equals(mime)) return ".m4a";
+        if ("audio/wav".equals(mime)) return ".wav";
+        if ("audio/ogg".equals(mime)) return ".ogg";
+        return ".bin";
+    }
+
+    /**
+     * Entrega el archivo o el aviso pendiente a la página (con reintentos hasta
+     * 15 s por si la WebView aún está cargando) y consume el intent para que una
+     * reactivación de la actividad no vuelva a procesarlo.
+     */
+    private void dispatchShareToWeb(int attempt) {
+        if (webView == null || isFinishing() || isDestroyed()) {
+            if (attempt == 0 && pendingShareNotice != null) {
+                DiagLog.log("dispatch descartado: webView="
+                        + (webView != null) + ", finishing=" + isFinishing()
+                        + ", destroyed=" + isDestroyed() + " (aviso sigue pendiente)");
+            }
+            return;
+        }
+        if (!sharedFilePending && pendingShareNotice == null) return;
+        if (attempt > 240) {
+            // 60 s sin que la página respondiera: avisar en nativo para no quedarse mudo.
+            DiagLog.log("dispatch: la página no respondió en 60 s (aviso perdido)");
+            Toast.makeText(this, "No se pudo entregar el archivo compartido a la pantalla.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        String probe = "(function(){return typeof window.AudistickersSharedFile==='function'"
+                + "&&typeof window.AudistickersSharedNotice==='function';})()";
+        webView.evaluateJavascript(probe, ready -> {
+            if (!"true".equals(ready)) {
+                shareHandler.postDelayed(() -> dispatchShareToWeb(attempt + 1), 250);
+                return;
+            }
+            consumeShareIntent();
+            if (sharedFilePending && sharedFile != null) {
+                sharedFilePending = false;
+                pendingShareNotice = null; // el archivo sustituye al aviso de carga
+                DiagLog.log("dispatch: archivo entregado a la página ("
+                        + sharedName + ")");
+                webView.evaluateJavascript("window.AudistickersSharedFile&&window.AudistickersSharedFile("
+                        + JSONObject.quote("https://" + APP_HOST + SHARE_PATH) + ","
+                        + JSONObject.quote(sharedName == null ? "" : sharedName) + ","
+                        + JSONObject.quote(sharedMime == null ? "" : sharedMime) + ");", null);
+            } else if (pendingShareNotice != null) {
+                String notice = pendingShareNotice;
+                pendingShareNotice = null;
+                DiagLog.log("dispatch: aviso entregado \"" + notice + "\"");
+                webView.evaluateJavascript("window.AudistickersSharedNotice&&window.AudistickersSharedNotice("
+                        + JSONObject.quote(notice) + ");", null);
+            }
+        });
+    }
+
+    /** El intent ya fue entregado: reactivar la actividad no debe recargar el archivo. */
+    private void consumeShareIntent() {
+        Intent intent = getIntent();
+        if (intent != null) intent.setAction(Intent.ACTION_MAIN);
+    }
+
+    /** Sirve a la WebView la copia local del archivo compartido (mismo origen, sin red). */
+    @Nullable
+    private WebResourceResponse serveSharedFile() {
+        File file = sharedFile;
+        if (file == null || !file.exists()) {
+            return new WebResourceResponse("text/plain", "UTF-8",
+                    new ByteArrayInputStream(new byte[0]));
+        }
+        String mime = sharedMime == null || sharedMime.isEmpty()
+                ? "application/octet-stream" : sharedMime;
+        try {
+            return new WebResourceResponse(mime, null, new FileInputStream(file));
+        } catch (FileNotFoundException error) {
+            return null;
+        }
     }
 
     private final class AndroidBridge {
@@ -387,9 +838,13 @@ public final class MainActivity extends Activity {
         @JavascriptInterface
         public void sendStickerToWhatsApp(String webpBase64, String oggBase64,
                                           int seconds, boolean unlockFlags) {
+            DiagLog.log("send bridge: webp=" + (webpBase64 == null ? -1 : webpBase64.length())
+                    + " ogg=" + (oggBase64 == null ? -1 : oggBase64.length())
+                    + " s=" + seconds + " unlock=" + unlockFlags);
             if (webpBase64 == null || oggBase64 == null
                     || webpBase64.isEmpty() || oggBase64.isEmpty()
                     || webpBase64.length() > 8_000_000 || oggBase64.length() > 8_000_000) {
+                DiagLog.log("send bridge: datos inválidos → toast de error");
                 toast("No se pudieron preparar los archivos para WhatsApp.");
                 return;
             }
@@ -399,10 +854,13 @@ public final class MainActivity extends Activity {
     }
 
     private void startDiagnosis() {
+        DiagLog.log("diagnóstico WhatsApp Web: iniciado");
         WhatsAppWebManager.get().diagnose((ok, result) -> runOnUiThread(() -> {
             if (isFinishing() || isDestroyed()) return;
             String report = result.optString("text", "");
             if (report.isEmpty()) report = result.optString("message", "Sin informe.");
+            DiagLog.log("diagnóstico WhatsApp Web: ok=" + ok + " informe="
+                    + report.replaceAll("\\s+", " "));
             showTextDialog(ok ? "Diagnóstico de WhatsApp Web" : "Diagnóstico fallido",
                     report, true);
         }));
@@ -411,11 +869,14 @@ public final class MainActivity extends Activity {
     private void startSend(String webpBase64, String oggBase64, int seconds,
                            boolean unlockFlags) {
         if (sendOverlay != null && sendOverlay.getVisibility() == View.VISIBLE) {
+            DiagLog.log("startSend: ya hay un envío en curso → ignorado");
             toast("Ya hay un envío en curso.");
             return;
         }
         WhatsAppWebManager manager = WhatsAppWebManager.get();
+        DiagLog.log("startSend: estado de WhatsApp Web = " + manager.getState());
         if (WhatsAppWebManager.STATE_DISCONNECTED.equals(manager.getState())) {
+            DiagLog.log("startSend: DESCONECTADO → diálogo «no vinculado»");
             notifyWebSendFinished(false, "WhatsApp Web no está vinculado.");
             showNotLinkedDialog();
             return;
@@ -423,22 +884,26 @@ public final class MainActivity extends Activity {
         showSendOverlay(WhatsAppWebManager.STATE_LOADING.equals(manager.getState())
                 ? "Esperando la conexión con WhatsApp Web…"
                 : "Preparando los archivos…");
+        DiagLog.log("startSend: overlay visible, llamando a manager.send()");
         manager.send(new WhatsAppWebManager.SendPayload(
                 webpBase64, oggBase64, seconds, unlockFlags),
                 new WhatsAppWebManager.SendCallback() {
                     @Override
                     public void onStage(String stage) {
+                        DiagLog.log("send etapa: " + stage);
                         runOnUiThread(() -> updateSendOverlay(stage, null));
                     }
 
                     @Override
                     public void onResult(boolean ok, JSONObject result) {
+                        DiagLog.log("send resultado: ok=" + ok + " result=" + result);
                         runOnUiThread(() -> finishSendOverlay(ok, result));
                     }
                 });
     }
 
     private void onWhatsAppStateChanged(String state) {
+        DiagLog.log("estado WhatsApp Web → " + state);
         if (webView == null || isFinishing()) return;
         webView.evaluateJavascript(
                 "window.AudistickersWhatsAppState&&window.AudistickersWhatsAppState('"
@@ -519,6 +984,7 @@ public final class MainActivity extends Activity {
             overlayWatchdog = null;
             if (sendOverlay == null
                     || sendOverlay.getVisibility() != View.VISIBLE) return;
+            DiagLog.log("send watchdog: 45 s sin respuesta de WhatsApp Web");
             setStage(stagePrepare, "Preparando", 3);
             setStage(stageSend, "Enviando", 3);
             setStage(stageDone, "Error", 3);
@@ -557,6 +1023,7 @@ public final class MainActivity extends Activity {
         cancelOverlayTimers();
         String message = result.optString("message",
                 ok ? "Envío completado." : "Error desconocido.");
+        DiagLog.log("finishSend: ok=" + ok + " mensaje=\"" + message + "\"");
         notifyWebSendFinished(ok, message);
         if (sendOverlay == null) return;
         if (sendOverlay.getVisibility() != View.VISIBLE) {
@@ -850,6 +1317,10 @@ public final class MainActivity extends Activity {
         super.onResume();
         if (root != null) WhatsAppWebManager.get().attachHidden(root);
         syncWhatsAppStateToMobile();
+        // Red de seguridad: si el intent no se procesó en onCreate/onNewIntent
+        // (arranques raros de ciertos fabricantes), se intenta aquí; como el
+        // intent se consume al manejarlo, esto no duplica nada.
+        handleShareIntent(getIntent());
     }
 
     @Override
@@ -891,6 +1362,9 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        DiagLog.log("MainActivity onDestroy (era la actividad viva="
+                + (current == this) + ")");
+        if (current == this) current = null;
         cancelOverlayTimers();
         if (stateListener != null) WhatsAppWebManager.get().removeListener(stateListener);
         if (root != null) WhatsAppWebManager.get().clearHiddenParent(root);
