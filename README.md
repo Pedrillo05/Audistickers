@@ -1,62 +1,68 @@
-# Audistickers · Creador de stickers sonoros para Android
+<p align="center">
+  <img src="app/src/main/assets/audistickers-logo.jpg" alt="Audistickers" width="200">
+</p>
 
-Aplicación Android que crea **stickers animados con audio** (WebP animado +
-Ogg/Opus) **totalmente en el teléfono**, sin subir nada a un servidor. Incluye
-un asistente por pasos, biblioteca local y envío experimental por WhatsApp Web.
+<h1 align="center">Audistickers</h1>
 
-**Repositorio:** <https://github.com/Pedrillo05/Audistickers>
+<h3 align="center">Creador de stickers sonoros para Android</h3>
 
-**Autor:** Who'sPedro (Pedrillo05) · <https://github.com/Pedrillo05>
-
-> **Aviso importante:** Audistickers **no está afiliada, asociada ni respaldada
-> por WhatsApp LLC ni por Meta Platforms, Inc.** «WhatsApp» es una marca de sus
-> respectivos propietarios. Las funciones de envío son experimentales y pueden
-> dejar de funcionar cuando WhatsApp cambie su interfaz.
+<p align="center">
+  <a href="https://github.com/Pedrillo05/Audistickers/releases/latest"><img src="https://img.shields.io/github/v/release/Pedrillo05/Audistickers?style=flat&logo=github&label=Release&color=brightgreen" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Pedrillo05/Audistickers?style=flat&logo=gnu&label=Licencia&color=blue" alt="Licencia GPL-3.0"></a>
+  <a href="https://github.com/Pedrillo05/Audistickers/stargazers"><img src="https://img.shields.io/github/stars/Pedrillo05/Audistickers?style=flat&logo=github&label=Stars" alt="Stars"></a>
+  <a href="https://github.com/Pedrillo05/Audistickers"><img src="https://img.shields.io/badge/platform-Android-3DDC84?style=flat&logo=android&logoColor=white" alt="Android"></a>
+  <a href="https://github.com/Pedrillo05/Audistickers"><img src="https://img.shields.io/badge/100%25-local-sin%20servidores-ff69b4?style=flat" alt="Procesamiento local"></a>
+</p>
 
 ---
 
-## Características
+Aplicación Android que crea **stickers animados con audio** (WebP animado + Ogg/Opus) **totalmente en el teléfono**, sin subir nada a un servidor. Incluye un asistente por pasos, biblioteca local y envío experimental por WhatsApp Web.
 
-- **Asistente de 5 pasos:** Fuente → Audio → Estilo → Revisar → Enviar.
-- **Fuente:** video (MP4/WebM/MOV) o imagen (JPG/PNG/GIF), encuadre 1:1 con
-  pellizco y arrastre, línea temporal y duración de 1 a 10 s.
-- **Audio:** pista original del video, archivo de audio (MP3/M4A/WAV/OGG) o
-  grabación con el micrófono; volumen, normalización, fades y sincronía.
-- **Estilo:** texto sobre el sticker, forma (cuadrado/redondeado/circular),
-  filtro, y metadatos EXIF del paquete (App · Creador · Nota) que aparecen al
-  tocar el sticker en WhatsApp. **El sticker no lleva texto dibujado por la
-  app más allá del texto que tú escribes.**
-- **Creación local:** FFmpeg compilado a WebAssembly corre dentro de la app;
-  el WebP se ajusta solo hasta caber en el límite de 1 MB de WhatsApp.
-- **Biblioteca local:** guardar, ver, reenviar y borrar stickers en el
-  almacenamiento interno.
-- **Envío experimental:** guarda el sticker en tu chat «Tú» mediante WhatsApp
-  Web en segundo plano (sin teclado y sin navegar a otras páginas). También
-  hay descarga directa y compartir por otras apps.
-- **Ajustes:** paquete por defecto, calidad y tamaño máximo de salida,
-  vinculación de WhatsApp, borrado de biblioteca/caché, licencias y política
-  de privacidad.
+**Repositorio:** <https://github.com/Pedrillo05/Audistickers> · **Autor:** Who'sPedro (Pedrillo05)
 
-## Capturas
+## 📱 Capturas
+
+<p align="center">
+  <img src="docs/screenshots/01-fuente.jpg" alt="Paso 1 · Fuente" width="30%">
+  <img src="docs/screenshots/02-audio.jpg" alt="Paso 2 · Audio" width="30%">
+  <img src="docs/screenshots/03-estilo.jpg" alt="Paso 3 · Estilo" width="30%">
+</p>
 
 Así se ve el asistente por pasos, en orden de flujo:
 
-**1 · Fuente** — elegir el clip, encuadre 1:1 (rellenar/ajustar), línea
-temporal para buscar el momento y duración del sticker.
+- **1 · Fuente** — elegir el clip, encuadre 1:1 (rellenar/ajustar), línea temporal para buscar el momento y duración del sticker.
+- **2 · Audio** — origen del sonido (audio original del video o archivo externo) con las opciones avanzadas de procesado y sincronía.
+- **3 · Estilo** — texto opcional sobre el sticker, forma, filtro y el bloque Avanzado con los metadatos que WhatsApp muestra al tocar el sticker.
 
-![Paso 1 · Fuente: elegir el clip con encuadre 1:1, línea temporal para buscar el momento y duración del sticker](docs/screenshots/01-fuente.jpg)
+## 📖 Características
 
-**2 · Audio** — origen del sonido (audio original del video o archivo
-externo) con las opciones avanzadas de procesado y sincronía.
+- **Asistente de 5 pasos:** Fuente → Audio → Estilo → Revisar → Enviar.
+- **Fuente:** video (MP4/WebM/MOV) o imagen (JPG/PNG/GIF), encuadre 1:1 con pellizco y arrastre, línea temporal y duración de 1 a 10 s.
+- **Audio:** pista original del video, archivo de audio (MP3/M4A/WAV/OGG) o grabación con el micrófono; volumen, normalización, fades y sincronía.
+- **Estilo:** texto sobre el sticker, forma (cuadrado/redondeado/circular), filtro, y metadatos EXIF del paquete (App · Creador · Nota) que aparecen al tocar el sticker en WhatsApp.
+- **Creación local:** FFmpeg compilado a WebAssembly corre dentro de la app; el WebP se ajusta solo hasta caber en el límite de 1 MB de WhatsApp.
+- **Biblioteca local:** guardar, ver, reenviar y borrar stickers en el almacenamiento interno.
+- **Envío experimental:** guarda el sticker en tu chat «Tú» mediante WhatsApp Web en segundo plano (sin teclado y sin navegar a otras páginas). También hay descarga directa y compartir por otras apps.
+- **Ajustes:** paquete por defecto, calidad y tamaño máximo de salida, vinculación de WhatsApp, borrado de biblioteca/caché, licencias y política de privacidad.
+- **Sin cuentas, sin analítica, sin telemetría:** todo el procesamiento ocurre en tu dispositivo.
 
-![Paso 2 · Audio: selector de sonido del sticker con audio original del video y bloque avanzado de procesado y sincronía](docs/screenshots/02-audio.jpg)
+## ⬇️ Descarga
 
-**3 · Estilo** — texto opcional sobre el sticker, forma, filtro y el bloque
-Avanzado con los metadatos que WhatsApp muestra al tocar el sticker.
+- Descarga la última versión estable desde [GitHub releases](https://github.com/Pedrillo05/Audistickers/releases/latest).
 
-![Paso 3 · Estilo: texto sobre el sticker, forma y filtro, y metadatos del sticker en el bloque Avanzado](docs/screenshots/03-estilo.jpg)
+## ⚠️ Aviso
 
-## Compilación
+> Audistickers **no está afiliada, asociada ni respaldada por WhatsApp LLC ni por Meta Platforms, Inc.** «WhatsApp» es una marca de sus respectivos propietarios. Las funciones de envío son experimentales y pueden dejar de funcionar cuando WhatsApp cambie su interfaz.
+
+## 🔒 Privacidad
+
+- Todo el procesamiento de video y audio es **local**; no hay servidores, analítica, cuentas ni telemetría.
+- La única conexión de red de la interfaz del creador es con el propio WebView local; WhatsApp Web (pantalla de vinculación/envío) se conecta a `web.whatsapp.com` con tu propia sesión.
+- Ajustes → Almacenamiento permite borrar la biblioteca y la caché.
+
+Detalle completo en **Ajustes → Acerca de → Política de privacidad**.
+
+## 🛠️ Compilación
 
 Requisitos:
 
@@ -76,8 +82,7 @@ Requisitos:
 
 ### Firma de release (keystore)
 
-La firma **no** vive en el repositorio. Crea una vez `keystore.properties`
-en la raíz del proyecto (está en `.gitignore`) con:
+La firma **no** vive en el repositorio. Crea una vez `keystore.properties` en la raíz del proyecto (está en `.gitignore`) con:
 
 ```properties
 storeFile=keystore/audistickers-release.jks
@@ -86,8 +91,7 @@ keyAlias=audistickers
 keyPassword=TU_CONTRASEÑA
 ```
 
-Genera el keystore (guárdalo y respáldalo fuera del repo; **si lo pierdes no
-podrás actualizar la app en Play Store**):
+Genera el keystore (guárdalo y respáldalo fuera del repo; **si lo pierdes no podrás actualizar la app en Play Store**):
 
 ```bash
 keytool -genkeypair -v -keystore keystore/audistickers-release.jks \
@@ -96,7 +100,7 @@ keytool -genkeypair -v -keystore keystore/audistickers-release.jks \
 
 Si `keystore.properties` no existe, `assembleRelease` compila sin firmar.
 
-## Estructura
+## 📂 Estructura
 
 ```
 app/src/main/assets/        Creador móvil (HTML/CSS/JS) + motor FFmpeg wasm
@@ -108,37 +112,37 @@ app/src/main/java/.../      MainActivity, WhatsAppActivity, WhatsAppWebManager
 app/src/main/res/           Icono adaptativo y estilos
 ```
 
-## Privacidad
+## 🤝 Contribuir
 
-- Todo el procesamiento de video y audio es **local**; no hay servidores,
-  analítica, cuentas ni telemetría.
-- La única conexión de red de la interfaz del creador es con el propio
-  WebView local; WhatsApp Web (pantalla de vinculación/envío) se conecta a
-  `web.whatsapp.com` con tu propia sesión.
-- Ajustes → Almacenamiento permite borrar la biblioteca y la caché.
+¡Las contribuciones son bienvenidas! Antes de enviar una issue o pull request, lee [CONTRIBUTING.md](CONTRIBUTING.md) para las instrucciones y directrices, y nuestro [Código de Conducta](CODE_OF_CONDUCT.md).
 
-Detalle completo en **Ajustes → Acerca de → Política de privacidad**.
+Los cambios se documentan en [CHANGELOG.md](CHANGELOG.md).
 
-## Agradecimientos
+## ⭐️ Star History
 
-- **Who'sPedro** — idea, dirección, pruebas y decisiones de producto.
+[![Star History Chart](https://api.star-history.com/svg?repos=Pedrillo05/Audistickers&type=Date)](https://star-history.com/#Pedrillo05/Audistickers&Date)
+
+## 🧱 Créditos
+
+Audistickers fue creada por **Who'sPedro** (Pedrillo05) — idea, dirección, pruebas y decisiones de producto.
+
+Contribuciones:
+
 - **ChatGPT** — idea inicial y logo.
 - **Manus** — código base de la extensión original.
-- **Antigravity** — firma en metadatos del sticker.
-- **Claude** — planificación, revisión de diseño, auditoría y redacción de prompts.
 - **OpenCode** — versión móvil y auditoría.
+- **Claude** — planificación, revisión de diseño, auditoría y redacción de prompts.
 
-## Licencia
+## 📃 Licencia
+
+[![GitHub](https://img.shields.io/github/license/Pedrillo05/Audistickers?style=for-the-badge&logo=gnu&label=GPL-3.0)](LICENSE)
 
 Código original: **GNU GPL v3** (ver [LICENSE](LICENSE)).
 
-Los componentes de terceros y sus licencias (FFmpeg GPL-2.0-or-later,
-@ffmpeg/ffmpeg MIT, AndroidX Apache-2.0, etc.) están en [NOTICE](NOTICE).
+Los componentes de terceros y sus licencias (FFmpeg GPL-2.0-or-later, @ffmpeg/ffmpeg MIT, AndroidX Apache-2.0, etc.) están en [NOTICE](NOTICE).
 
-## Limitaciones conocidas
+## 🐛 Limitaciones conocidas
 
-- El envío por WhatsApp Web es **experimental**: depende de la interfaz de
-  WhatsApp Web y puede romperse sin aviso.
+- El envío por WhatsApp Web es **experimental**: depende de la interfaz de WhatsApp Web y puede romperse sin aviso.
 - El límite de 1 MB por sticker es una restricción de WhatsApp.
-- No hay verificación automática en dispositivo emulado; las pruebas reales
-  se hacen en un teléfono físico.
+- No hay verificación automática en dispositivo emulado; las pruebas reales se hacen en un teléfono físico.
