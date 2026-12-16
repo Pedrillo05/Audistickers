@@ -11,7 +11,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/Pedrillo05/Audistickers?style=flat&logo=gnu&label=Licencia&color=blue" alt="Licencia GPL-3.0"></a>
   <a href="https://github.com/Pedrillo05/Audistickers/stargazers"><img src="https://img.shields.io/github/stars/Pedrillo05/Audistickers?style=flat&logo=github&label=Stars" alt="Stars"></a>
   <a href="https://github.com/Pedrillo05/Audistickers"><img src="https://img.shields.io/badge/platform-Android-3DDC84?style=flat&logo=android&logoColor=white" alt="Android"></a>
-  <a href="https://github.com/Pedrillo05/Audistickers"><img src="https://img.shields.io/badge/100%25-local-sin%20servidores-ff69b4?style=flat" alt="Procesamiento local"></a>
+  <a href="https://github.com/Pedrillo05/Audistickers"><img src="https://img.shields.io/badge/100%25_local-sin_servidores-ff69b4?style=flat" alt="Procesamiento local"></a>
 </p>
 
 ---
