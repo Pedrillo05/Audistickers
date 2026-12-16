@@ -23,9 +23,11 @@ Aplicación Android que crea **stickers animados con audio** (WebP animado + Ogg
 ## 📱 Capturas
 
 <p align="center">
-  <img src="docs/screenshots/01-fuente.jpg" alt="Paso 1 · Fuente" width="30%">
-  <img src="docs/screenshots/02-audio.jpg" alt="Paso 2 · Audio" width="30%">
-  <img src="docs/screenshots/03-estilo.jpg" alt="Paso 3 · Estilo" width="30%">
+  <img src="docs/screenshots/01-fuente.jpg" alt="Paso 1 · Fuente" width="19%">
+  <img src="docs/screenshots/02-audio.jpg" alt="Paso 2 · Audio" width="19%">
+  <img src="docs/screenshots/03-estilo.jpg" alt="Paso 3 · Estilo" width="19%">
+  <img src="docs/screenshots/04-revisar.jpg" alt="Paso 4 · Revisar" width="19%">
+  <img src="docs/screenshots/05-enviar.jpg" alt="Paso 5 · Enviar" width="19%">
 </p>
 
 Así se ve el asistente por pasos, en orden de flujo:
@@ -33,6 +35,8 @@ Así se ve el asistente por pasos, en orden de flujo:
 - **1 · Fuente** — elegir el clip, encuadre 1:1 (rellenar/ajustar), línea temporal para buscar el momento y duración del sticker.
 - **2 · Audio** — origen del sonido (audio original del video o archivo externo) con las opciones avanzadas de procesado y sincronía.
 - **3 · Estilo** — texto opcional sobre el sticker, forma, filtro y el bloque Avanzado con los metadatos que WhatsApp muestra al tocar el sticker.
+- **4 · Revisar** — vista previa del sticker terminado: reproducción del audio, descargas WebP/Ogg y biblioteca antes de enviar.
+- **5 · Enviar** — envío experimental por WhatsApp Web con las fases Preparando → Enviando → Listo y confirmación en el chat «Tú».
 
 ## 📖 Características
 
